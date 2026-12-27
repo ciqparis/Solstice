@@ -10,7 +10,7 @@ Launch the **26.4.1** Fabric instance in Prism. Enter the Overworld, close chat 
 
 ## Screenshots
 
-![Rain comparison](screenshots/Before-after-rain.jpg)
+In-game screenshots captured with Solstice 1.0 rain on Minecraft 26.4.1.\n\n![Rain](screenshots/1.0-rain-storm.jpg)\n\n![Daylight](screenshots/1.0-rain-day.jpg)\n\n![Night](screenshots/1.0-rain-night.jpg)\n\n![Underwater](screenshots/1.0-rain-under.jpg)\n\n![Valley fog](screenshots/1.0-rain-fog.jpg)\n\n![Rainy shore](screenshots/1.0-rain-shore.jpg)
 
 [Browse all screenshots](screenshots/)
 
