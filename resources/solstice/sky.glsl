@@ -74,7 +74,7 @@ vec3 solStarLayer(vec3 d,float scale,float seed,float cut){
     vec3 o=vec3(solHash(i.xy+seed+3.),solHash(i.yz*1.3+seed+7.),solHash(i.zx*1.7+seed+11.))-.5;
     float r=length(f-o*.56);
     float tw=.90+.10*sin(solClock.x*(1.6+5.2*h)+h*61.);
-    vec3 tint=mix(vec3(.74,.85,1.),vec3(1.,.89,.72),solHash(i.zy*2.3+seed+5.));
+    vec3 tint=mix(vec3(.79,.88,1.),vec3(1.,.72,.47),solHash(i.zy*2.3+seed+5.));
     float power=(h-cut)/max(.001,1.-cut);
     float point=exp(-r*r*mix(58.,34.,power*power));
     return tint*tw*point*(.30+power*power*1.16);
@@ -98,10 +98,40 @@ vec3 solMoon(vec3 d,float night,float clear){
     return (vec3(.93,.985,1.04)*disc*maria*1.15+vec3(.295,.302,.325)*halo)*vis;
 }
 // CLOUDS
+#ifdef SOL_PHOTO_SKY
+// Poly Haven Kloofendal 48d Partly Cloudy (Pure Sky), CC0.
+// Greg Zaal and Jarod Guest. 1024 x 256 upper hemisphere, zenith first.
+// Linear radiance uses 8 stops per channel plus 15 shared exponent stops.
+vec3 environmentDay(vec3 background,vec3 ray,float up){
+    float weight=solStyle.w*clearSunlight()*smoothstep(.013,.18,up);
+    if(weight<.001)return background;
+    // Both direct and reflected views use the same world direction.
+    // The high deck drifts slowly relative to the volumetric foreground.
+    float phase=cloudTime()*.00046;
+    float u=fract(atan(ray.z,ray.x+1.e-7)*.159154943+.595214844+phase);
+    float v=clamp(acos(up)*.636619772,.5/256.,255.5/256.);
+    vec4 code=textureLod(SkyHDRSampler,vec2(u,v),0.);
+    vec3 radiance=exp2(8.*code.rgb+15.*(1.-code.a)-6.);
+    // Remove the photographed sun (pixel 609,119), including its flare.
+    // The actual solar disk, shadow map and shafts follow Minecraft time.
+    vec2 offset=(vec2(u,v)-vec2(.595214844,.466796875))*vec2(4.21,1.57079633);
+    // Replace the narrow solar peak with the surrounding sky level.
+    // Fading to the clear-sky background would leave a hole in the cloud.
+    radiance=mix(vec3(.78,.76,.72),radiance,smoothstep(.021,.110,length(offset)));
+    float peak=max(radiance.r,max(radiance.g,radiance.b));
+    vec3 exposed=radiance*vec3(.69,.86,1.)/(1.+.87*peak);
+    return sqrt(max(vec3(0.),mix(background*background,exposed,weight)));
+}
+#endif
 float deckOpacity=0.;
 vec3 atmosphere(vec3 d,bool detail){
     float up=sat(d.y), mu=dot(d,sunDir()), day=daylight(),low=dusk(),clear=solSun.z;
     vec3 c=mix(zenithColor(day,low,clear),horizon(d),exp(-up*3.5));
+#ifdef SOL_PHOTO_SKY
+    c=environmentDay(c,d,up);
+    // Keep an open blue sky behind sunlit clouds.
+    c*=1.-clearSunlight()*smoothstep(.06,.43,up)*vec3(.20,.13,.09);
+#endif
     float lobe=max(mu,0.);
     float direct=clear*smoothstep(-.16,.025,solSun.y);
     direct*=1.-.59*roseDusk();
@@ -113,6 +143,12 @@ vec3 atmosphere(vec3 d,bool detail){
     float belt=smoothstep(.015,.11,up)*(1.-smoothstep(.15,.42,up));
     c=mix(c,vec3(.74,.46,.54)*(.82+.18*day),low*clear*.30*anti*belt);
     float night=(1.-day)*clear;
+    // A broad band of scattered light above the horizon. Keep it
+    // behind the cloud deck so the cloud bases can stay in silhouette.
+    float airglow=solTuning.x*nightSky()*clear;
+    vec3 canopy=vec3(.188,.222,.326)+vec3(.158,.182,.210)*exp(-up*4.3);
+    canopy+=vec3(.330,.315,.165)*exp(-up*18.);
+    c=mix(c,canopy+.28*c,airglow);
     c+=solMoon(d,night,clear);
     // Cloud opacity below already masks stars. Keep clear gaps bright.
     float stars=solSkyLook.y;
@@ -122,15 +158,15 @@ vec3 atmosphere(vec3 d,bool detail){
         vec3 points=solStarLayer(d,76.,0.,1.-.23*stars)*1.06;
         points+=solStarLayer(d,142.,7.,1.-.46*stars)*.89;
         if(detail)points+=solStarLayer(d,217.,31.,1.-.58*stars)*.63;
-        c+=points*(.94+.5*stars)*starVis;
-        c+=solMilkyWay(d)*(.55+.45*clear)*starVis;
+        c+=points*(.94+.5*stars)*starVis*(1.-.78*airglow);
+        c+=solMilkyWay(d)*(.55+.45*clear)*starVis*(1.-.75*airglow);
     }
     float cloudOpacity=0.;
     if(solVolume.y>.001 && solAir.z>.001){
         vec4 mass=layeredClouds(d,detail,2450.);
         cloudOpacity=mass.a;
         deckOpacity=mass.a;
-        c=c*(1.-mass.a)+mass.rgb;
+        c=c*(1.-mass.a)+mass.rgb+vec3(.048,.051,.056)*mass.a*airglow;
     }else if(solAir.z>.001 && solLayers.y>.001 && up>.013){
         vec2 p=d.xz/(up+.13)*1.67+(vec2(CameraBlockPos.xz)-CameraOffset.xz)*.0042;
         p+=cloudTime()*vec2(.009,.003);

@@ -17,7 +17,7 @@ abstract class Uniforms {
     private static void solsticeSize(CallbackInfo ci){
         int settings=Look.LABEL.length;
         if(settings%4!=0)throw new IllegalStateException("Solstice requires vec4 groups");
-        UBO_SIZE+=16*(5+Field.RECTS+settings/4+12)+Field.BYTES;
+        UBO_SIZE+=16*(5+Field.RECTS+settings/4+12+5)+Field.BYTES;
         if(UBO_SIZE>65536)throw new IllegalStateException("Solstice global block exceeds 64 KiB");
     }
     @Unique private ByteBuffer solsticeStorage;
@@ -56,12 +56,13 @@ abstract class Uniforms {
         boolean preview=Look.compareOriginal, bypass=Look.compareLight;
         for(int i=0;i<controls.length;i++){
             float v=preview && i==Look.STRENGTH ? 0f : controls[i]*.01f;
-            if(bypass && i>=Look.LIGHT_START)v=0f;
+            if(bypass && i>=Look.LIGHT_START && i<100)v=0f;
             if(i==83)v=solsticeDrift(level.gameTime,level.worldPartialTicks,controls[i]);
             b.putFloat(v);
         }
         b.putVec4(Field.thunder,Field.skyAccess,on?cam.fogData.environmentalEnd:0,
                   on && cam.fogData.shouldCreateBossFog?1:0);
+        Mobile.write(b,field,level.worldPartialTicks,on);
         Matrix4f vp=new Matrix4f();
         if(on)vp.set(cam.projectionMatrix).mul(cam.viewRotationMatrix);
         b.putMat4f(vp);b.putMat4f(vp.invert());b.putMat4f(new Matrix4f());

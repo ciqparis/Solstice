@@ -69,3 +69,50 @@ float emissionAt(vec3 p){
     }
     return 0.;
 }
+
+// A projected box has at most three pairs of parallel edges. Signed
+// distances from the ray to these edge strips give a continuous penumbra
+// without the coarse texel spacing of the terrain blocker atlas.
+float avatarBox(vec3 q,vec3 ray,vec3 halfSize,float blur){
+    if(dot(q,ray)>dot(abs(ray),halfSize))return 0.;
+    vec3 width=abs(ray.yzx)*halfSize.zxy+abs(ray.zxy)*halfSize.yzx;
+    vec3 edge=abs(cross(q,ray))-width;
+    vec3 len=sqrt(max(vec3(0.),1.-ray*ray));
+    vec3 side=mix(vec3(-1.),edge/max(vec3(.0001),len),step(vec3(.0001),len));
+    return 1.-smoothstep(-blur,blur,max(side.x,max(side.y,side.z)));
+}
+float avatarLimb(vec3 p,vec3 ray,float angle,float radius,float blur){
+    float c=cos(angle),s=sin(angle);
+    mat2 undo=mat2(c,-s,s,c);
+    p.yz=undo*p.yz;
+    ray.yz=undo*ray.yz;
+    return avatarBox(p+vec3(0.,.357,0.),ray,vec3(radius,.357,radius),blur);
+}
+float avatarShadow(vec3 p,float sky){
+    if(solStyle.z<.001 || solAvatar.w<.01 || solSun.y<.024 || sky<.12)return 0.;
+    vec3 q=p-solAvatar.xyz;
+    if(abs(q.z)>1.1 || q.y>solAvatar.w+.03 || dot(q,q)>676.)return 0.;
+    vec3 ray=sunDir();
+    float distanceAlong=dot(vec3(0.,.89,0.)-q,ray);
+    if(distanceAlong<-.61 || distanceAlong>25.)return 0.;
+    mat2 local=mat2(solStride.x,-solStride.y,solStride.y,solStride.x);
+    q.xz=local*q.xz;
+    ray.xz=local*ray.xz;
+    float blur=.014+(.008+.015*solBounce.x)*max(0.,distanceAlong);
+    // Head, torso and limbs share the interpolated feet position and yaw.
+    float h=solAvatar.w;
+    float crouch=sat((1.8-h)/.3);
+    float hit=avatarBox(q-vec3(0.,h-.232,.16*crouch),ray,vec3(.243,.236,.243),blur);
+    hit=max(hit,avatarBox(q-vec3(0.,(h+.24)*.5,.07*crouch),ray,
+        vec3(.24,max(.21,.5*(h-1.10)),.13+.055*crouch),blur));
+    for(int i=0;i<2;i++){
+        float signArm=i==0?1.:-1.;
+        float held=i==0?mod(solStride.w,2.):floor(solStride.w*.5);
+        float walk=solStride.z*signArm;
+        hit=max(hit,avatarLimb(q-vec3(.118*signArm,.695,0.),ray,walk*.96,.114,blur));
+        hit=max(hit,avatarLimb(q-vec3(.36*signArm,h-.59,.06*crouch),ray,
+            -walk*.72-.24*held,.111,blur));
+    }
+    return hit*solStyle.z*solLighting.y*solSun.z*smoothstep(.024,.121,solSun.y)
+        *smoothstep(.12,.72,sky)*(1.-smoothstep(17.,25.,distanceAlong));
+}

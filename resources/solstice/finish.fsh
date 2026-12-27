@@ -154,10 +154,10 @@ vec3 lensImage(vec2 uv,vec4 center,float noon){
     vec2 px=vec2(ScreenSize.y/ScreenSize.x,1.)/800.;
     if(solGlass.w>.001){
         // Mild radial dispersion. The optical centre stays registered.
-        vec2 shift=px*solGlass.w*field*radius*1.52;
+        vec2 shift=px*solGlass.w*field*radius*2.15;
         vec2 rb=vec2(toLinear(texture(InSampler,uv+shift)).r,
                      toLinear(texture(InSampler,uv-shift)).b);
-        direct.rb=mix(direct.rb,rb,.67);
+        direct.rb=mix(direct.rb,rb,.81);
     }
     if(softness<=.001)return direct;
     // Combine the inner and outer taps of each axis by bilinear
@@ -195,10 +195,10 @@ float emulsion(vec2 pixel,float y){
     // Grain is most visible at intermediate density. Run on a film
     // cadence and share it across channels to avoid coloured sparkle.
     float frame=mod(floor(24.*solClock.x),97.);
-    vec2 p=floor(pixel*min(1.,1350./ScreenSize.y));
+    vec2 p=floor(pixel/(1.+2.*solTuning.y));
     vec2 seed=vec2(frame*3.71,frame*8.27);
     float n=solHash(p+seed)+solHash(p.yx-seed+17.1)-1.;
-    return n*solGlass.z*.052*smoothstep(.01,.20,y)*(1.-smoothstep(.72,1.,y));
+    return n*solGlass.z*.062*smoothstep(.008,.146,y)*(1.-.85*smoothstep(.74,1.,y));
 }
 void main(){
     vec4 raw=texture(InSampler,texCoord);
@@ -222,6 +222,10 @@ void main(){
     float nocturne=nightSky()*solCelestial.w;
     float keep=max(smoothstep(.066,.42,y),smoothstep(.009,.079,L.r-L.b));
     float dark=nocturne*(1.-.96*keep)*(.32+.68*solClimate.y);
+    // Allow a little more exposure for the silver sky and reflected
+    // moonlight, leaving the deepest terrestrial shadows undisturbed.
+    float silver=solTuning.x*smoothstep(.011,.102,y)*nightSky()*solSun.z;
+    dark*=1.-.36*silver;
     L*=exp2(-2.16*dark);
     y=luma(L);
     float scotopic=(1.-daylight())*exp(-y*32.);
@@ -265,7 +269,7 @@ void main(){
     float neutral=(1.-sat(high-low))*(1.-sat(high));
     float vibrance=solGrade.z*.30*sat(4.5*neutral*value);
     c=mix(vec3(value),c,solFilm.z*(1.+vibrance));
-    c=mix(c,vec3(luma(c)),nightSky()*(1.-keep)*.41);
+    c=mix(c,vec3(luma(c)),nightSky()*(1.-keep)*(.41-.33*silver));
     c+=vec3(.005,.0055,.006)*(1.-smoothstep(.01,.21,value));
     // Lavender shadow floor and rose midtones fade with the actual setting sun.
     float evening=roseDusk()*smoothstep(.02,.66,solClimate.y)*(1.-solOrigin.z);
@@ -275,7 +279,7 @@ void main(){
     if(solFilmLook.y>0.)c=gradeDisplay(c);
     // Reduce residual cool bias in moonlit greys, preserving the hue
     // of warm lamps, underwater views and customised night cooling.
-    float neutralNight=nightSky()*(1.-keep)*(1.-solAuto.z)*solSun.z*(1.-solOrigin.z);
+    float neutralNight=nightSky()*(1.-keep)*(1.-.81*silver)*(1.-solAuto.z)*solSun.z*(1.-solOrigin.z);
     float cool=max(0.,c.b-c.r);
     c+=vec3(.23,-.025,-.30)*cool*neutralNight;
     if(solGlass.z>.001)c+=emulsion(gl_FragCoord.xy,luma(c));

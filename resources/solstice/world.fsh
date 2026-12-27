@@ -1,5 +1,7 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
+#define SOL_PHOTO_SKY
+uniform sampler2D SkyHDRSampler;
 // SOLSTICE
 uniform sampler2D InSampler;
 uniform sampler2D WeatherSampler;
@@ -125,7 +127,7 @@ vec3 reflectScene(vec3 base,vec3 point,vec3 dir,vec3 mapped){
     if(waterBlocks(cell)==0u || abs(mapped.y-heightOf(cell)+.12)>.13)return base;
     waterSignal=interior;
     vec2 x=mapped.xz+solOrigin.xy;
-    vec3 n=waterNormal(waves(x),dir);
+    vec3 n=waterNormal(waves(x,mapped.y,dir),dir);
     vec3 r=reflect(dir,n);
     float incidence=sat(dot(-dir,n));
     float F=waterFresnel(incidence);
@@ -136,7 +138,13 @@ vec3 reflectScene(vec3 base,vec3 point,vec3 dir,vec3 mapped){
     float lens=(1.-exp(-.73*column))/(1.+.037*length(point));
     float w=.87*solLiquid.z*interior*solOcean.x*(1.-F);
     vec2 shift=solVP[0].xy*g.x+solVP[2].xy*g.y;
-    vec2 off=shift*(.048+.110*incidence)*solOcean.x*lens;
+    // Project the difference between bent and flat transmission rays.
+    // Avoid large near-horizon jumps as the bed goes out of view.
+    vec3 flatRay=refract(dir,vec3(0.,1.,0.),.7502);
+    vec3 bentRay=refract(dir,n,.7502);
+    vec3 delta=bentRay/max(.33,-bentRay.y)-flatRay/max(.33,-flatRay.y);
+    vec2 snell=(solVP*vec4(delta,0.)).xy;
+    vec2 off=mix(shift*(.048+.110*incidence),snell*(.17+.24*incidence),.83)*solOcean.x*lens*(1.-.50*solOptics.z*solSun.z);
     vec2 rippled=clamp(texCoord+off,vec2(.001),vec2(.999));
     float z=depthAt(rippled);
     vec3 target=mapPosition(positionAt(rippled,z));
@@ -148,7 +156,14 @@ vec3 reflectScene(vec3 base,vec3 point,vec3 dir,vec3 mapped){
     }
     if(solLiquid.y<.56)return base;
     vec3 incoming=reflectedLight(point,r,mapped)*vec3(.934,.987,1.);
-    float gloss=riverReflection(incidence,column)*(.053+.947*pow(F,.86))*solLiquid.y*interior;
+    float dark=nightSky()*solSun.z;
+    // At night let the small ridges separate dark water and reflected
+    // horizon. Retain the warm reflected centre of a lantern.
+    float lamp=smoothstep(.04,.40,incoming.r-incoming.b);
+    incoming*=mix(vec3(1.),vec3(.95,.97,1.),dark*(1.-lamp));
+    float specular=.036+.964*pow(F,useRenewed()?.82:(usePTGI()?.93:.88));
+    specular+=dark*(.126+.14*lamp)*(1.-specular);
+    float gloss=riverReflection(incidence,column)*specular*solLiquid.y*interior;
     return sqrt(mix(base*base,incoming*incoming,min(.994,gloss)));
 }
 // MEDIUM
@@ -215,6 +230,11 @@ void main(){
     // Continue the atmospheric path as geometry fades into the horizon.
     float limit=airLimit();
     float path=mix(min(dist,limit),limit,sky?1.:edge);
+    // The night sky carries its own distant scattering profile. Keep
+    // nearby mist and moonbeams without extinguishing the horizon twice.
+    vec3 backdrop=c;
     c=airVolume(c,d,path,opening,streak);
+    float glow=solTuning.x*nightSky()*solSun.z;
+    if(sky || edge>.001)c=mix(c,backdrop,glow*(sky?1.:edge));
     fragColor=vec4(c/(1.+.38*c),waterSignal>.0?.20*waterSignal:(emissive>.0?.31+.69*emissive:0.));
 }

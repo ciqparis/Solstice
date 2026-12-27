@@ -9,7 +9,7 @@ public final class LookScreen extends Screen {
     private int page, x,y,w,extra;
     private Button compareButton;
     private static final String[] PAGES={"Lighting","Shadows","Sky","Volumes","Water","Diving","Camera","Weather","Detail","Waves","Grade","Lens"};
-    private static final int[][] GROUP={{0,21,22,3,71,73},{1,20,19,2,50,72},{6,7,25,18,70},{4,5,24,26,68,69},{8,31,9,28,89,90},{10,11,29,30},{12,13,14,23,75,84},{16,17,48,49,27,15},{32,33,34,35,74,79},{36,37,38,39},{40,41,42,43,51},{44,45,46,47,85,88},{52,53,54,55,56,57},{58,59,60,61,62,63},{64,65,66,67,76,77,91},{80,81,82,83,78,86,87},{92,93,94,95},{96,97,98,99}};
+    private static final int[][] GROUP={{0,21,22,3,71,73,101},{1,20,19,2,50,72,102},{6,7,25,18,70,103,104},{4,5,24,26,68,69,106},{8,31,9,28,89,90,100},{10,11,29,30,107},{12,13,14,23,75,84},{16,17,48,49,27,15},{32,33,34,35,74,79},{36,37,38,39},{40,41,42,43,51},{44,45,46,47,85,88},{52,53,54,55,56,57},{58,59,60,61,62,63},{64,65,66,67,76,77,91},{80,81,82,83,78,86,87},{92,93,94,105,95},{96,97,98,99}};
     public LookScreen(){super(Component.literal("Solstice"));}
     private Button btn(String name,int left,int top,int width,Runnable run){
         return addRenderableWidget(Button.builder(Component.literal(name),b->run.run()).bounds(left,top,width,20).build());
@@ -17,15 +17,20 @@ public final class LookScreen extends Screen {
     protected void init(){
         if(page>=12){initGrade();return;}
         w=Math.min(390,width-12); x=(width-w)/2; extra=GROUP[page].length>4?22:0; y=(height-206)/2;
-        if(page==11){extra+=22;y=(height-228)/2;}
+        if(page==11 || GROUP[page].length>6){extra+=22;y=(height-228)/2;}
         for(int i=0;i<PAGES.length;i++){
             int t=i;
             btn(PAGES[i],x+(i%6)*w/6,y+22+(i/6)*21,w/6-2,()->{page=t;rebuildWidgets();}).active=i!=page;
         }
         for(int i=0;i<GROUP[page].length;i++){
             int index=GROUP[page][i], left=x+(i%2)*(w/2), top=y+68+(i/2)*22;
-            if(i==4 && GROUP[page].length==5 && page!=10 && page!=2)left+=w/4;
-            if(index==23)btn(mapper(),left,top,w/2-2,()->{
+            if(i==GROUP[page].length-1 && i%2==0 && page!=10 && page!=2)left+=w/4;
+            if(index==100)btn("Water style   "+switch(values[100]){
+                case 0 -> "Solstice"; case 1 -> "SEUS Renewed"; default -> "SEUS PTGI";
+            }+"  >",x,top,w-2,()->{
+                int[] next=values.clone();next[100]=(next[100]+1)%3;values=next;rebuildWidgets();
+            });
+            else if(index==23)btn(mapper(),left,top,w/2-2,()->{
                 int[] next=values.clone();next[23]=(next[23]+1)%3;values=next;rebuildWidgets();
             });
             else {
@@ -34,7 +39,7 @@ public final class LookScreen extends Screen {
                 if(index==40)control.active=values[23]==0;
             }
         }
-        if(page==2)btn("Cloud layers  >",x+w/2,y+112,w/2-2,()->{page=15;rebuildWidgets();});
+        if(page==2)btn("Cloud layers  >",x+w/2,y+134,w/2-2,()->{page=15;rebuildWidgets();});
         if(page==11)btn("Film & light  >",x,y+134,w-2,()->{page=16;rebuildWidgets();});
         if(page==10)btn("Color grading  >",x+w/2,y+112,w/2-2,()->{page=12;rebuildWidgets();});
         for(int i=0;i<3;i++){
@@ -52,7 +57,7 @@ public final class LookScreen extends Screen {
             btn("Film",x,y+20,w/2-1,()->{page=16;rebuildWidgets();}).active=page!=16;
             btn("Light",x+w/2+1,y+20,w/2-1,()->{page=17;rebuildWidgets();}).active=page!=17;
             for(int i=0;i<GROUP[page].length;i++)
-                addRenderableWidget(new Control(x,y+47+23*i,w,GROUP[page][i]));
+                addRenderableWidget(new Control(x,y+41+21*i,w,GROUP[page][i]));
             compareButton=btn(compareLight?"Show effects":"Bypass effects",x,y+147,w,()->{
                 compareLight=!compareLight;rebuildWidgets();
             });
@@ -125,7 +130,7 @@ public final class LookScreen extends Screen {
         g.fill(x-6,y-4,x+w+4,y+extra+188,0xc80a151c);
         g.fill(x-6,y-4,x+w+4,y-2,0xffffca88);
         g.text(font,"S O L S T I C E",x+3,y+8,0xffffd598);
-        g.text(font,"0.11",x+w-30,y+8,0xffafe7da);
+        g.text(font,"0.12",x+w-30,y+8,0xffafe7da);
         g.fill(x+1,y+extra+113,x+w-2,y+extra+114,0x68ffd598);
         g.centeredText(font,"Presets replace all sliders    /    Esc to save",width/2,y+extra+173,0xffb3d4d7);
     }
@@ -144,7 +149,8 @@ public final class LookScreen extends Screen {
                 case 32 -> v==0?"Game":(1<<v)+"x";
                 case 40 -> String.format(java.util.Locale.ROOT,"%.2f",2.+.04*v);
                 case 49 -> v==0?"Instant":(v*2)+"s";
-                case 47,88,92,93,94,95,96,97,98,99 -> v==0?"Off":v+"%";
+                case 105 -> String.format(java.util.Locale.ROOT,"%.2f px",1.+.02*v);
+                case 47,88,92,93,94,95,96,97,98,99,101,102,103,104,106,107 -> v==0?"Off":v+"%";
                 default -> v+"%";
             };
             setMessage(Component.literal(LABEL[index]+"  "+unit));

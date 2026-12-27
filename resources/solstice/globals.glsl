@@ -9,7 +9,8 @@ layout(std140) uniform Globals {
     vec4 solGrade, solLens, solSurfaceLook;
     vec4 solFilmLook, solSelective, solToning;
     vec4 solAuto, solMist, solCelestial, solDiurnal, solLayers, solSkyLook, solOptics;
-    vec4 solGlass, solDay, solClimate;
+    vec4 solGlass, solDay, solStyle, solTuning, solClimate;
+    vec4 solAvatar, solStride, solMobile[3];
     mat4 solVP, solInv, solPrevious;
     uvec4 solMap[1600];
     uvec4 solDepth[1920];

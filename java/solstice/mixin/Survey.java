@@ -14,6 +14,7 @@ abstract class Survey {
     @Inject(method="tick",at=@At("TAIL"))
     private void solsticeSurvey(CallbackInfo ci){
         Minecraft mc=(Minecraft)(Object)this;
+        Mobile.capture(mc);
         if(mc.level!=solsticeWorld){
             solsticeWorld=mc.level;
             Field.wetness=Field.thunder=0;

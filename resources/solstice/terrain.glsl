@@ -31,14 +31,17 @@ vec4 solSurface(vec4 raw){
     vec3 norm=normalize(cross(dFdx(solsticeRel),dFdy(solsticeRel))+vec3(1e-10));
     norm*=dot(norm,dir)>0.?-1.:1.;
     if(water){
-        vec2 slope=waves(wp.xz);
+        vec2 slope=waves(wp.xz,wp.y,dir);
         vec3 n=abs(norm.y)>.76?waterNormal(slope,dir)*sign(norm.y):norm;
         vec3 r=reflect(dir,n);
         float cosI=sat(dot(-dir,n));
         float fres=waterFresnel(cosI);
         float dep=waterDepth(pos.xz);
         float column=dep/sqrt(.438+.562*cosI*cosI);
-        float trans=exp(-column*mix(.395,.045,solLiquid.z));
+        // Renewed models a more diffuse column. PTGI relies primarily on
+        // chromatic extinction in the bed pass, leaving more detail below.
+        float turbidity=useRenewed()?.172:(usePTGI()?.104:.143);
+        float trans=exp(-column*turbidity*mix(2.26,.51,solLiquid.z));
         // Let light from the bed show through in the last metre near land.
         float littoral=1.-smoothstep(.65,3.8,dep);
         trans=mix(trans,sqrt(trans),littoral*.75);
@@ -52,7 +55,13 @@ vec4 solSurface(vec4 raw){
         if(solOrigin.z<.5 && solLiquid.y>.55 && abs(norm.y)>.76 && waterBlocks(surfaceCell)!=0u
                 && abs(pos.y-heightOf(surfaceCell)+.12)<.13)
             reflection*=1.-.75*survey;
-        if(solOrigin.z>.5) reflection=solLiquid.y*(1.-smoothstep(.62,.705,cosI))*.87;
+        // Air/water reciprocity. Outside Snell's window the underside
+        // becomes a mirror, with the critical angle shifted by each wave.
+        float airCos=sqrt(max(0.,1.-1.777*(1.-cosI*cosI)));
+        if(solOrigin.z>.5){
+            reflection=solLiquid.y*waterFresnel(airCos);
+            trans=mix(.67,.96,solLiquid.z);
+        }
         raw.a=clamp(1.-trans*(1.-reflection),.14-.078*river,.988);
         #ifndef OIT_ALPHA_ONLY
         float clearSun=lightSample(pos+vec3(0.,.135,0.))*sky*solSun.z*smoothstep(-.01,.12,solSun.y);
@@ -60,6 +69,21 @@ vec4 solSurface(vec4 raw){
         shallow=mix(shallow,mix(vec3(.016,.416,.391),vec3(.243,.672,.526),littoral),river);
         vec3 scatter=mix(mix(vec3(.007,.131,.164),vec3(.009,.186,.205),river),shallow,trans*trans)
             *(.23+.77*daylight())*(.14+.86*sky)*(.68+.32*clearSun);
+        if(useRenewed())scatter=mix(scatter,vec3(.051,.334,.389)*(.13+.87*daylight())
+            *(.24+.76*sky)*(.69+.31*clearSun),.43*(1.-littoral));
+        if(usePTGI())scatter*=vec3(.84,.85,1.08);
+        if(solOrigin.z>.5 && dir.y>.0){
+            vec3 airRay=refract(dir,n,1.333);
+            vec3 ceiling=vec3(.031,.153,.177)*(.16+.84*daylight())*(.22+.78*sky);
+            if(airCos>.001 && sky>.02){
+                vec3 dome=mix(horizon(airRay),zenithColor(daylight(),dusk(),solSun.z),sat(airRay.y));
+                float disk=pow(sat(dot(airRay,sunDir())),920.)*clearSun;
+                vec3 transmitted=dome*sky*.92+beam()*disk*1.6;
+                ceiling=mix(ceiling,transmitted,1.-reflection);
+            }
+            raw.rgb=ceiling;
+            return raw;
+        }
         vec3 reflected=bankReflection(pos,r,reflectedAir(atmosphere(r,false),r,pos.y,airLimit()));
         float cosA=max(0.,dot(r,sunDir()));
         float glint=(pow(cosA,5900.)*7.2+pow(cosA,1470.)*1.85+pow(cosA,390.)*.46+pow(cosA,34.)*.055)*solWaves.z;
@@ -74,7 +98,7 @@ vec4 solSurface(vec4 raw){
     }
     #ifndef OIT_ALPHA_ONLY
     float day=daylight(), duskMix=dusk();
-    float shadow=shade(pos,norm,sky);
+    float shadow=max(shade(pos,norm,sky),avatarShadow(pos,sky));
     // Partially porous leaf shadows carry more diffuse sky than sunlight.
     // Strengthen their core without changing the width of the penumbra.
     float canopy=solDay.w*clearSunlight()*(1.-sat(fire*1.35));
@@ -119,10 +143,18 @@ vec4 solSurface(vec4 raw){
             // Filter the bed itself so seagrass and sand retain their contrast.
             float river=solOptics.y*(1.-solOrigin.z);
             vec3 filtered=exp(-vec3(.341,.061,.048)*dep*(1.16-.62*solLiquid.z));
+            // Absorption adapted from Renewed composite2.fsh and PTGI
+            // HRR 3 lib/Common.inc, scaled for the Solstice scene buffer.
+            if(useRenewed())filtered=pow(vec3(.396,.7425,.99),vec3(.25+.25*dep));
+            if(usePTGI())filtered=exp(-vec3(.25,.04,.01)*dep);
             raw.rgb*=mix(tint,filtered,river)+vec3(.72,.91,.87)*ca;
             float clearBed=river*sky*day*solSun.z*(.39+.61*sun);
-            raw.rgb*=1.+vec3(-.085,.35,.253)*clearBed;
-            raw.rgb+=vec3(.003,.106,.078)*clearBed*(1.-exp(-.65*dep));
+            raw.rgb*=1.+vec3(.034,.32,.239)*clearBed;
+            raw.rgb+=vec3(.018,.11,.081)*clearBed*(1.-exp(-.65*dep));
+            // Diffuse sky fill on shallow sand, including faces that
+            // receive no direct sunlight. Fall off below the first steps.
+            float shelf=river*day*sqrt(sky)*(1.-smoothstep(2.5,6.5,dep));
+            raw.rgb+=vec3(.095,.135,.099)*shelf*(.5+.5*norm.y);
         }
     }
     // Give bright diffuse materials more headroom, especially pale

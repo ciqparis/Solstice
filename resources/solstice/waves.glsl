@@ -70,11 +70,77 @@ vec2 rainSlope(vec2 x,float distanceToEye){
     return (a+.74*(b*rot))*(rain*.208);
 }
 float waterDepth(vec2 p);
-vec2 waves(vec2 x){
+// Water references: Sonic Ether (Cody Darr), SEUS Renewed 1.0.1 and
+// SEUS PTGI HRR 3, gbuffers_water.fsh. Their six moving shears and two
+// folded ridges are evaluated with procedural cubic noise instead of the
+// packs' lookup textures. Coordinates below are in 64-texel noise units.
+bool useRenewed(){return solStyle.x>.005 && solStyle.x<.015;}
+bool usePTGI(){return solStyle.x>=.015;}
+float foldedWater(float v){
+    float k=abs(2.*v-1.);
+    return 1.-(k<.2?.1+2.5*k*k:k);
+}
+float oceanHeight(vec2 p,float tick,vec2 detail){
+    // Combine scale, shear and advection before each noise lookup.
+    vec2 a=p+vec2(tick,-tick)/40.;
+    vec2 b=a/2.1-tick/vec2(30.,20.);
+    vec2 c=b/1.5+vec2(tick/20.,0.);
+    vec2 d=c/1.5-vec2(tick/55.,0.);
+    vec2 e=d/1.9+vec2(tick/155.,0.);
+    vec2 f=.5*e+vec2(tick/155.,0.);
+    vec2 shortWeight=usePTGI()?vec2(.5,2.1):vec2(1.,4.1);
+    float h=0.;
+    if(detail.x>.001)h+=shortWeight.x*detail.x*(noise2(vec2(2.*a.x,1.2*a.y+2.1*a.x))-.5);
+    if(detail.y>.001)h+=shortWeight.y*detail.y*(noise2(vec2(2.*b.x,1.4*b.y-2.1*b.x))-.5);
+    h+=17.25*(noise2(vec2(c.x,.75*c.y+1.1*c.x))-.5);
+    h+=15.25*(noise2(vec2(d.x,.75*d.y-1.7*d.x))-.5);
+    h+=29.25*(foldedWater(noise2(vec2(e.x,.8*e.y-1.7*e.x)))-.5);
+    h+=15.25*(foldedWater(noise2(vec2(f.x,.8*f.y+1.7*f.x)))-.5);
+    return .5+h/(usePTGI()?80.1:82.1);
+}
+vec2 oceanSlope(vec2 x,float height,vec3 dir,float t,float dist){
+    bool fine=usePTGI();
+    float span=fine?.04:.13;
+    float amplitude=fine?.20:.75;
+    float tick=t*(.9*64.);
+    vec2 freq=vec2(-1.,1.)*(fine?12.8:3.2);
+    vec2 p=freq*(x-height*(fine?.5:1.))+.5;
+    float footprint=dist*1.35/(max(360.,ScreenSize.y)*max(.16,abs(dir.y)));
+    // Estimate a pixel footprint analytically, including in the divergent
+    // reflection pass. Suppress unresolved layers before sampling them.
+    vec2 detail=(1.-smoothstep(vec2(.12),vec2(.94),footprint*freq.y*vec2(2.,.92)))*solWaves.y;
+    float relief=amplitude*solLiquid.x*(1.-(.49+.17*daylight())*solOptics.z*solSun.z);
+    // One bounded parallax correction keeps crests in front of troughs.
+    // The full horizon march in the originals is too long for both passes.
+    if(footprint<.31 && relief>.001){
+        float h=oceanHeight(p,tick,detail);
+        p+=freq*dir.xz*(.5-h)*relief*(fine?.6:1.)*(1.-smoothstep(.08,.31,footprint))
+             /max(.29,abs(dir.y));
+    }
+    vec2 stepUV=span*freq;
+    p-=.5*stepUV;
+    float mid=oceanHeight(p,tick,detail);
+    vec2 edge=vec2(oceanHeight(p+vec2(stepUV.x,0.),tick,detail),
+                   oceanHeight(p+vec2(0.,stepUV.y),tick,detail));
+    float attenuation=1./(1.+footprint*(fine?10.:2.1));
+    return (mid-edge)*(.20*relief/span)*attenuation;
+}
+
+vec2 waves(vec2 x,float height,vec3 dir){
     float t=solClock.x*solWaves.x;
     vec2 rel=x-vec2(CameraBlockPos.xz)+CameraOffset.xz;
     float dist=length(rel);
     vec3 swell=solSwell(x,t)*solOcean.w;
+    vec2 area=x-solOrigin.xy;
+    uint cell=solCell(area);
+    float local=surveyFade(area);
+    float rain=(cell>>30u)!=0u?1.-solSun.z:0.;
+    vec2 drops=rain>0.?rainSlope(x,dist)*local:vec2(0.);
+    float shelter=mix(1.,.79+.21*smoothstep(.0,3.8,waterDepth(area)),local);
+    if(solStyle.x>.005){
+        vec2 g=oceanSlope(x,floor(height)+.875,dir,t,dist);
+        return (swell.xy+g*(1.15+.37*rain+.42*nightSky()))*shelter+drops;
+    }
     float chop=solWaves.y*(1.+3.6*swell.z);
     float gust=noise2(x*.153-vec2(.078,.046)*t);
     vec2 p=x+vec2(.36*gust,.29*noise2(x*.34+.085*t))+.88*swell.xy;
@@ -94,13 +160,7 @@ vec2 waves(vec2 x){
         cap+=windSlope(p,vec2(.92,.39),vec2(26.3,15.7),vec2(3.34,.26),t,.3)*.007;
         g+=cap*fine*chop*(1.+1.16*solOptics.z*solSun.z);
     }
-    vec2 area=x-solOrigin.xy;
-    uint cell=solCell(area);
-    float local=surveyFade(area);
-    float rain=(cell>>30u)!=0u?1.-solSun.z:0.;
-    vec2 drops=rain>0.?rainSlope(x,dist)*local:vec2(0.);
-    float shelter=mix(1.,.79+.21*smoothstep(.0,3.8,waterDepth(area)),local);
-    vec2 slope=swell.xy+g*(1.-.68*solOptics.z*solSun.z)*solLiquid.x*(.52+.78*gust+.29*rain*local);
+    vec2 slope=swell.xy+g*(1.-.76*solOptics.z*solSun.z)*solLiquid.x*(.47+.72*gust+.29*rain*local);
     return slope*(.21+.79*farFade)*shelter+drops;
 }
 
@@ -115,7 +175,9 @@ vec3 waterNormal(vec2 slope,vec3 dir){
 // Reduce the broad sky veil over shallow beds. Keep the grazing mirror.
 float riverReflection(float cosine,float depth){
     float bed=1.-smoothstep(2.,11.,depth);
-    return 1.-solOptics.y*(.49+.33*bed)*smoothstep(.02,.34,cosine)*solSun.z;
+    float cover=usePTGI()?.34:(useRenewed()?.38:.45);
+    float reveal=solOptics.y*(cover+.37*bed)*smoothstep(.045,.38,cosine)*solSun.z;
+    return 1.-reveal*(1.-.85*nightSky());
 }
 float waterFresnel(float c){
     // Dielectric average of s and p polarization, index of refraction 1.333.

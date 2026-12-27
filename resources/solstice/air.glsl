@@ -37,12 +37,15 @@ vec3 skyLightInAir(vec3 d){
     float golden=solDay.x*clearSunlight();
     vec3 ochre=mix(vec3(.673,.685,.704),vec3(.917,.822,.710),facing*facing);
     fill=mix(fill,ochre,.39*golden*(1.-.74*upper));
+    // Daytime aerosol has a cooler, neutral fill away from the sun.
+    vec3 diffuseSky=mix(vec3(.420,.522,.579),vec3(.612,.654,.686),facing*facing);
+    fill=mix(fill,diffuseSky,clearSunlight()*.61*(1.-.5*upper));
     fill+=vec3(.036,.039,.043)*moon;
     return fill*(1.-.24*storm())*solRain.z;
 }
 vec3 directInAir(vec3 d){
     float facing=sat(dot(d,sunDir()));
-    float forward=.25*pow(facing,4.)+.39*pow(facing,15.)+.27*pow(facing,65.);
+    float forward=.16*pow(facing,4.)+.22*pow(facing,15.)+.17*pow(facing,65.);
     float sun=smoothstep(-.125,.095,solSun.y)*solSun.z;
     vec3 sunlight=beam()*mix(vec3(1.),vec3(1.22,1.045,.834),solDay.x*clearSunlight());
     return sunlight*sun*(1.-.78*roseDusk())*solVolume.w*(.076+forward*(.34+.48*lowSun()))
@@ -57,5 +60,6 @@ vec3 reflectedAir(vec3 base,vec3 d,float height,float path){
     column*=1.+solDay.y*.49*smoothstep(12.,102.,path)*(.5+.5*clearSunlight());
     vec3 pass=exp(-airExtinction()*column*(.41+.75*solMist.z));
     vec3 scatter=skyLightInAir(d)+directInAir(d);
-    return mix(scatter,base,pass);
+    float glow=solTuning.x*nightSky()*solSun.z*smoothstep(.88,1.,path/airLimit());
+    return mix(scatter,base,mix(pass,vec3(1.),glow));
 }

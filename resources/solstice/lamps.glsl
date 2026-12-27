@@ -1,6 +1,6 @@
 // Receiver-side hue transport. Minecraft's block light attenuates
 // through walls and prevents light in unlit rooms across a thin wall.
-vec3 colorLights(vec3 raw,vec3 p,vec3 n,float fire,float sky){
+vec3 bakedLights(vec3 raw,vec3 p,vec3 n,float fire,float sky){
     if(fire<.041 || solDetail.z<=.001)return raw;
     vec3 local=p-vec3(0.,solMapSun.z-24.,0.);
     ivec3 cell=ivec3(floor(local*.125));
@@ -33,4 +33,32 @@ vec3 colorLights(vec3 raw,vec3 p,vec3 n,float fire,float sky){
     float src=emissionAt(p-n*.021);
     vec3 light=raw*(.24+1.09*hue)+(.077+.23*raw)*hue;
     return mix(raw,light,a*(1.-.76*src));
+}
+
+// Held and dropped emitters are separate from baked block light. They
+// brighten nearby receivers in caves even when vanilla block light is zero.
+vec3 colorLights(vec3 raw,vec3 p,vec3 n,float fire,float sky){
+    raw=bakedLights(raw,p,n,fire,sky);
+    if(solStyle.y<.001 || solMobile[0].w<.5)return raw;
+    vec3 energy=vec3(0.);
+    for(int i=0;i<3;i++){
+        vec4 lamp=solMobile[i];
+        if(lamp.w<.5)break;
+        vec3 delta=lamp.xyz-p;
+        float r2=dot(delta,delta);
+        if(r2>110.)continue;
+        uint rgb=uint(lamp.w);
+        vec3 color=vec3((rgb>>16u)&255u,(rgb>>8u)&255u,rgb&255u)*(1./255.);
+        float power=max(color.r,max(color.g,color.b));
+        float distanceToLamp=sqrt(max(.0025,r2));
+        float radius=(3.+7.4*solDetail.w)*sqrt(power);
+        float falloff=1.-smoothstep(.14,radius,distanceToLamp);
+        float incidence=smoothstep(-.075,.23,dot(n,delta)/distanceToLamp);
+        float face=incidence*(.29+.71*sat(dot(n,delta)/distanceToLamp));
+        vec3 tint=mix(vec3(power),color,sat(1.20*solDetail.z));
+        energy+=tint*face*falloff*falloff/(1.+r2*.184);
+    }
+    float strength=solStyle.y*(1.-.84*daylight()*sky*sky)*(1.-.47*fire);
+    vec3 receive=.115+.93*sqrt(clamp(raw,0.,1.));
+    return raw+receive*(1.-exp(-energy*strength*2.35));
 }

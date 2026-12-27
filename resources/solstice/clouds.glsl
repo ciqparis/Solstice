@@ -33,7 +33,7 @@ float densityCloud(vec3 p,float h,bool fine){
     float cells=noise2(g*1.12);
     float growth=noise3(p*2.7);
     float field=.31*weather+.48*cells+.21*growth;
-    float cutoff=.739-.445*solAir.z-.405*(solLayers.y-.54)-.205*rainfall()-.075*storm();
+    float cutoff=.739+.077*nightSky()*solSun.z-.445*solAir.z-.405*(solLayers.y-.54)-.205*rainfall()-.075*storm();
     // Dense updrafts rise higher and retain more structure at the top.
     float tower=smoothstep(.33,.86,.54*weather+.46*cells);
     float cap=smoothstep(.19,.89+.105*tower,h);
@@ -166,7 +166,7 @@ float stratus(vec3 wp,float h){
     float weather=noise2(p*.61);
     float turbulence=noise3(vec3(p*2.7,h*1.67));
     float field=.55*weather+.26*noise2(p*1.35)+.19*turbulence;
-    float edge=.80-.315*solLayers.x-.22*(solAir.z-.54)-.195*rainfall();
+    float edge=.80+.056*nightSky()*solSun.z-.315*solLayers.x-.22*(solAir.z-.54)-.195*rainfall();
     float profile=abs(h-.39);
     float mass=field-edge-.45*profile*profile;
     if(mass<-.11)return 0.;
@@ -181,7 +181,7 @@ float cirrus(vec3 wp,float h){
     q.y+=.59*noise2(q*.97)+.143*noise2(q*3.15);
     float veil=cloudField(q*vec2(.85,3.8),4);
     veil+=.143*(noise2(q*vec2(4.3,36.))-.5)+.086*(noise2(q*vec2(13.,71.))-.5);
-    float edge=.76-.355*solLayers.z-.20*(solAir.z-.54);
+    float edge=.76+.053*nightSky()*solSun.z-.355*solLayers.z-.20*(solAir.z-.54);
     return smoothstep(edge-.10,edge+.20,veil)*4.*h*(1.-h)
         *smoothstep(.0,.16,solLayers.z)*smoothstep(0.,.17,solAir.z);
 }

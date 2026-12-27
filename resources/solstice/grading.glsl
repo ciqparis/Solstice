@@ -91,6 +91,14 @@ vec3 gradeDisplay(vec3 source){
     }else if(film==5){
         // Silver. Panchromatic at full strength, toning still applies.
         slope=.31; satScale=0.;
+    }else if(film==6){
+        // Natural. Neutral sun, cyan skylight, restrained vegetation.
+        // Leave the colour of lamps intact in the low end at night.
+        dark=vec3(-.040,.014,.026)*daylight();
+        mid=vec3(-.027,.007,.018)*daylight();
+        bright=vec3(-.022,.001,.012)*daylight();
+        channels+=vec2(.12,.33)*daylight();
+        satScale=.94+.13*nightSky();
     }
     vec3 bias=dark*zones.x+mid*zones.y+bright*zones.z;
     // Clear low sun colours the mids and shoulder. In bad weather
@@ -130,6 +138,20 @@ vec3 gradeDisplay(vec3 source){
     tone+=min(1.,fade)*.145*(1.-smoothstep(0.,.57,y));
     vec3 target=tone+satScale*(chroma-luma(chroma))+(bias-luma(bias))*mask;
     vec3 graded=gradeGamut(target,tone);
+    if(film==6){
+        float outdoors=daylight()*smoothstep(.015,.66,solClimate.y)*(1.-solOrigin.z);
+        float sunlit=outdoors*(1.-.76*roseDusk());
+        // Lift the toe to the cool colour of open shade, then compress
+        // sunlit midtones and whites with a continuous shoulder.
+        vec3 toe=vec3(.091,.123,.131)*(1.-smoothstep(.015,.445,y));
+        vec3 emulsion=graded*vec3(.852,.876,.891)+toe;
+        float grass=smoothstep(.021,.17,graded.g-graded.b)*smoothstep(.29,.64,y);
+        emulsion+=vec3(.060,.024,-.020)*grass;
+        emulsion-=vec3(.025,.036,.050)*smoothstep(.52,.98,y);
+        float skyBlue=smoothstep(.032,.19,graded.b-graded.r)*smoothstep(.34,.62,y);
+        emulsion*=1.-vec3(.14,.11,.10)*skyBlue;
+        graded=mix(graded,emulsion,sunlit);
+    }
     float printAmount=solDay.x*openDay()*min(1.,1.34*autoMix);
     if(printAmount>.001)graded=summerPrint(graded,printAmount);
     return mix(base,graded,amount);

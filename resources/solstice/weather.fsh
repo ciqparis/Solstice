@@ -1,5 +1,7 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
+#define SOL_PHOTO_SKY
+uniform sampler2D SkyHDRSampler;
 // SOLSTICE
 uniform sampler2D DepthSampler;
 layout(location=0) in vec2 texCoord;
