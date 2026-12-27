@@ -31,4 +31,4 @@ def compile_jar(src, out, cp):
                 if f.is_file() and not f.name.startswith("."): z.write(f,f.relative_to(folder))
     print(out)
 if __name__=="__main__":
-    compile_jar(root,root/"build/Solstice-0.12.0+26.4.1.jar",classpath())
+    compile_jar(root,root/"build/Solstice-1.0.0+26.4.1.jar",classpath())

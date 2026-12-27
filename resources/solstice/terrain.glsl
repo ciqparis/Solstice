@@ -28,7 +28,8 @@ vec4 solSurface(vec4 raw){
     float sky=sat(solsticeLight.y*1.065);
     float fire=sat(solsticeLight.x*1.065);
     bool water=solOrigin.w>.5 && (solInside(solBounds[0])||solInside(solBounds[1])||solInside(solBounds[2]));
-    vec3 norm=normalize(cross(dFdx(solsticeRel),dFdy(solsticeRel))+vec3(1e-10));
+    vec3 stepX=dFdx(solsticeRel),stepY=dFdy(solsticeRel);
+    vec3 norm=normalize(cross(stepX,stepY)+vec3(1e-10));
     norm*=dot(norm,dir)>0.?-1.:1.;
     if(water){
         vec2 slope=waves(wp.xz,wp.y,dir);
@@ -47,6 +48,10 @@ vec4 solSurface(vec4 raw){
         trans=mix(trans,sqrt(trans),littoral*.75);
         float river=solOptics.y*(1.-solOrigin.z);
         trans=mix(trans,pow(trans,.59),river*(1.-smoothstep(3.,11.,dep)));
+        // The bed only receives its depth tint inside the local survey.
+        // Further out let the body colour carry it, so distant shallows
+        // stay turquoise instead of showing bare, sunlit sand.
+        trans*=mix(.30,1.,surveyFade(pos.xz));
         float reflection=riverReflection(cosI,dep)*solLiquid.y*(.037+.963*fres)*smoothstep(.07,.82,sky);
         // Keep only the off-screen fallback contribution where the world pass
         // can resolve a reflection from the real scene.
@@ -97,35 +102,54 @@ vec4 solSurface(vec4 raw){
         return raw;
     }
     #ifndef OIT_ALPHA_ONLY
-    float day=daylight(), duskMix=dusk();
-    float shadow=max(shade(pos,norm,sky),avatarShadow(pos,sky));
-    // Partially porous leaf shadows carry more diffuse sky than sunlight.
-    // Strengthen their core without changing the width of the penumbra.
-    float canopy=solDay.w*clearSunlight()*(1.-sat(fire*1.35));
-    shadow+=canopy*shadow*(1.-shadow)*.77;
-    float sunlit=sat(dot(norm,sunDir())*.80+.20)*solSun.z*(1.-shadow)*smoothstep(-.04,.085,solSun.y);
-    float bright=smoothstep(.35,.97,sky)*smoothstep(-.05,.2,solSun.y);
-    vec3 ambient=mix(vec3(.40,.46,.66),vec3(.54,.62,.753),day);
-    ambient=mix(ambient,vec3(.74,.53,.47),(.24+.42*day)*duskMix*solSun.z);
-    // Cool diffuse skylight remains in cast shadows, even at full depth.
-    float noon=smoothstep(.22,.74,solSun.y)*solSun.z;
-    ambient=mix(ambient,vec3(.51,.43,.612),roseDusk()*.78);
-    ambient*=1.-shadow*solSurfaceLook.z*(vec3(.47,.415,.34)+noon*vec3(.16,.18,.20));
-    ambient*=1.-noon*vec3(.045,.100,.128)*(1.-.72*fire);
-    ambient*=1.-canopy*shadow*.24*solSurfaceLook.z;
-    vec3 directColor=beam()*mix(vec3(1.),vec3(1.13,1.016,.826),solDay.x*clearSunlight());
-    vec3 illumination=ambient+directColor*sunlit*solLighting.x*(.90+.76*duskMix);
-    illumination=mix(illumination,vec3(.86,.91,.98),.55*(1.-solSun.z));
-    raw.rgb*=mix(vec3(1.),illumination,bright);
-    // Camera-facing shade under a canopy often has too little skylight
-    // to receive the full direct-light calculation above. Keep firelight
-    // and enclosed spaces free of the added outdoor attenuation.
-    float sheltered=(1.-bright)*smoothstep(.12,.48,sky)*solLighting.y;
-    raw.rgb*=1.-canopy*solSurfaceLook.z*sheltered*(.13+.28*shadow);
+    float day=daylight();
+    // Crossed quads of grass and flowers take the light of the ground they
+    // grow on. Their own diagonal faces would flicker between lit and dark.
+    bool plant=max(abs(norm.x),max(abs(norm.y),abs(norm.z)))<.92;
+    if(plant){
+        norm=vec3(0.,1.,0.);
+        // Less light reaches the foot of a tuft than its tips.
+        float foot=pos.y-heightOf(solCell(pos.xz));
+        float rooted=surveyFade(pos.xz)*step(-.12,foot)*(1.-smoothstep(.95,1.25,foot));
+        raw.rgb*=mix(.90,mix(.60,.97,smoothstep(-.05,.85,foot)),rooted);
+    }
+    float shadow=max(shade(pos,norm,sky,stepX,stepY),avatarShadow(pos,sky));
+    float skyLevel=sat(solsticeLight.y*1.0667-.0333),blockLevel=sat(solsticeLight.x*1.0667-.0333);
+    // Take the game's own light and its fixed shading per face back out.
+    // What remains is the colour of the material, with the corners darkened.
+    vec3 baked=gameLight(skyLevel,blockLevel);
+    vec3 surface=raw.rgb/(baked*(plant?1.:faceShade(norm)));
+    // Night vision lights everything evenly. Leave that alone.
+    float lifted=smoothstep(1.35,2.2,max(raw.r,max(raw.g,raw.b))/max(.02,baked.r));
+    surface=min(surface,vec3(1.));
+    uint above=solCell((pos+norm*.3).xz);
+    float roofed=foliage(above)?0.:step(pos.y+norm.y*.3+.6,solidTop(above));
+    shadow=max(shadow,roofShadow(pos+norm*.02,skyLevel,shadow)*castPower());
+    // The look is set on level ground, once in sunlight and once in shade.
+    // Every other surface follows from those two by geometry.
+    vec3 lit,dim;
+    groundLight(lit,dim);
+    vec3 skyE=dim*dim,sunE=sunEnergy(lit,dim);
+    float hidden=sat(shadow/max(.05,castPower()));
+    // Leaves let part of the sky through, and grass has no single side.
+    float facing=sat(dot(norm,sunDir())*mix(1.,.80,sat(norm.y))+.20*sat(norm.y)+.012);
+    if(plant)facing*=.80;
+    vec3 sunlight=sunE*facing*(norm.y>.5?1.:.86)*(1.-hidden)*smoothstep(.03,.16,skyLevel);
+    // Under water, and past the surveyed area where nothing is known about
+    // roofs, sunlight fades with the sky light level instead.
+    float sunk=step(.5,float(waterBlocks(above)))*step(pos.y,heightOf(above)-.12);
+    sunlight*=mix(smoothstep(.30,.97,skyLevel),1.,surveyFade(pos.xz)*(1.-sunk));
+    float dayPart=smoothstep(-.05,.2,solSun.y);
+    vec3 moon=gameLight(skyLevel,0.);
+    vec3 fill=mix(moon*moon,outsideLight(norm,skyLevel,skyE,sunE,surveyFade(pos.xz)*(1.-.6*roofed)),dayPart);
+    vec3 energy=sunlight*dayPart+fill;
+    float self=emissionAt(pos-norm*.021);
+    energy+=lampLight(pos,norm,blockLevel,self)+carriedLight(pos,norm);
+    vec3 lightened=surface*sqrt(max(energy,vec3(1.e-5)));
     float moonFace=sat(-dot(norm,sunDir()));
-    raw.rgb+=vec3(.037,.039,.043)*sky*sky*(1.-day)*(.43+1.16*moonFace*solSun.z*lightSample(pos+norm*.18));
-    raw.rgb*=mix(vec3(1.),vec3(1.27,1.01,.79),fire*solLighting.w*(1.-day*sky));
-    raw.rgb=colorLights(raw.rgb,pos,norm,fire,sky);
+    lightened+=vec3(.037,.039,.043)*sky*sky*(1.-day)*(.43+1.16*moonFace*solSun.z*lightSample(pos+norm*.18));
+    raw.rgb=mix(lightened,raw.rgb,lifted);
+    float bright=smoothstep(.35,.97,sky)*dayPart;
     if(solThin>.4 && solBounce.z>.0){
         float back=sat(dot(dir,sunDir()));
         float through=(.22+.78*sat(-dot(norm,sunDir())))*(.21+1.20*pow(back,4.));
@@ -138,8 +162,8 @@ vec4 solSurface(vec4 raw){
         if((waterBlocks(column))>0u && dep>.05 && dep<float(waterBlocks(column))+.15){
             vec3 tint=exp(-vec3(.19,.060,.030)*dep*(1.20-solLiquid.z*.70));
             float sun=lightSample(pos+norm*.11)*solSun.z*smoothstep(.035,.18,solSun.y);
-            float ca=causticField(wp.xz,dep)*solLiquid.w*sun*sqrt(sky);
-            raw.rgb+=vec3(.092,.148,.150)*ca;
+            float ca=causticField(wp.xz,dep)*solLiquid.w*(2.6-1.6*solLiquid.w)*sun*sqrt(sky);
+            raw.rgb+=vec3(.105,.160,.145)*ca;
             // Filter the bed itself so seagrass and sand retain their contrast.
             float river=solOptics.y*(1.-solOrigin.z);
             vec3 filtered=exp(-vec3(.341,.061,.048)*dep*(1.16-.62*solLiquid.z));
@@ -154,7 +178,8 @@ vec4 solSurface(vec4 raw){
             // Diffuse sky fill on shallow sand, including faces that
             // receive no direct sunlight. Fall off below the first steps.
             float shelf=river*day*sqrt(sky)*(1.-smoothstep(2.5,6.5,dep));
-            raw.rgb+=vec3(.095,.135,.099)*shelf*(.5+.5*norm.y);
+            raw.rgb*=mix(vec3(1.),vec3(.560,.905,.830),shelf*smoothstep(.02,.55,dep));
+            raw.rgb+=vec3(.016,.082,.068)*shelf*(.5+.5*norm.y);
         }
     }
     // Give bright diffuse materials more headroom, especially pale
@@ -165,6 +190,12 @@ vec4 solSurface(vec4 raw){
     vec3 excess=max(raw.rgb-.68,vec3(0.));
     raw.rgb=min(raw.rgb,vec3(.68))+.32*(1.-exp(-3.125*excess));
     raw.rgb=mix(raw.rgb,diffuseKnee,protection);
+    // Glass and ice need their alpha. Everything solid has none.
+    if(raw.a>.995 || (solThin>.4 && raw.a>=.5)){
+        float bare=dot(surface,vec3(.2125,.7154,.0721)),shown=dot(raw.rgb,vec3(.2125,.7154,.0721));
+        float e=shown/max(.004,bare);
+        raw.a=codeEnergy(e*e)+(solHash(gl_FragCoord.xy+3.7)-.5)/255.;
+    }
     #endif
     return raw;
 }

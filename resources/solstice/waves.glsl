@@ -43,31 +43,44 @@ vec2 windSlope(vec2 p,vec2 axis,vec2 freq,vec2 velocity,float t,float crest){
     return frame*(g*vec2(1.,freq.y/freq.x))*fold;
 }
 
-// A pair of staggered impact layers. Each new drop has a different
-// centre and lifetime. Keep wavefronts inside the cell so no grid shows.
-vec2 dropSlope(vec2 p,float tick){
-    vec2 id=floor(p);
-    float h=solHash(id+5.23);
-    float phase=tick*(.84+.47*h)+h*13.;
-    float age=fract(phase);
-    vec2 seed=id+floor(phase)*vec2(17.,31.);
-    vec2 centre=.5+.36*(vec2(solHash(seed),solHash(seed+3.7))-.5);
-    vec2 d=fract(p)-centre;
-    float r=length(d),a=r-age*(.30+.047*h);
-    float u=a*27.;
-    float ring=sin(72.*a)*exp(-u*u);
-    u+=1.67;
-    ring+=.51*sin(72.*a)*exp(-u*u*.82);
-    float envelope=smoothstep(.02,.13,age)*(1.-smoothstep(.26,1.,age));
-    return d/max(r,.006)*ring*envelope*(.46+.54*h);
+// Rings from single drops. Every cell gets one impact per cycle, each time
+// in a new place. The rings run on into the neighbouring cells, so look at
+// the four nearest centres. The share sets how many cells are hit at all.
+vec2 dropSlope(vec2 p,float tick,float share){
+    vec2 base=floor(p-.5),sum=vec2(0.);
+    for(int i=0;i<4;i++){
+        vec2 id=base+vec2(i&1,i>>1);
+        float h=solHash(id+5.23);
+        float phase=tick*(.80+.45*h)+h*13.,turn=mod(floor(phase),61.),age=fract(phase);
+        vec2 seed=id+turn*vec2(17.,31.);
+        float power=solHash(seed+9.1);
+        if(power>share)continue;
+        vec2 d=p-id-.5-.66*(vec2(solHash(seed),solHash(seed+3.7))-.5);
+        float r=length(d);
+        // A short train of waves runs outward, widens and dies away.
+        float a=(r-.62*age)/(.050+.060*age);
+        if(abs(a)>2.6)continue;
+        float ring=sin(4.4*a)*exp(-a*a*.85);
+        float fade=(1.-age)*(1.-age)*smoothstep(.0,.04,age);
+        sum+=d/max(r,.01)*ring*fade*(.55+.75*power/share);
+    }
+    return sum;
 }
 vec2 rainSlope(vec2 x,float distanceToEye){
-    float rain=(1.-solSun.z)*solRain.y*(1.-smoothstep(4.,17.,distanceToEye));
+    float rain=(1.-solSun.z)*solRain.y*(1.-smoothstep(9.,26.,distanceToEye));
     if(rain<.001)return vec2(0.);
+    float share=.35+.60*(1.-solSun.z);
     mat2 rot=mat2(.8,.6,-.6,.8);
-    vec2 a=dropSlope(x*1.42,solClock.x*1.54);
-    vec2 b=dropSlope(rot*x*1.98+5.8,solClock.x*1.94);
-    return (a+.74*(b*rot))*(rain*.208);
+    vec2 a=dropSlope(x*1.55,solClock.x*1.25,share);
+    vec2 b=dropSlope(rot*x*2.7+5.8,solClock.x*1.70,share);
+    // The small rings are finer than a pixel first.
+    return (a+.72*(b*rot)*(1.-smoothstep(6.,15.,distanceToEye)))*(rain*.34);
+}
+// An overcast sky is almost even, so tilted water would mirror the same grey
+// everywhere. In truth the sky is brighter overhead than near the land.
+// This gives rings their bright and dark sides back.
+float ringLight(vec2 rings,vec3 dir){
+    return clamp(1.+7.5*dot(rings,normalize(dir.xz+1.e-5)),.42,2.1);
 }
 float waterDepth(vec2 p);
 // Water references: Sonic Ether (Cody Darr), SEUS Renewed 1.0.1 and
@@ -126,6 +139,56 @@ vec2 oceanSlope(vec2 x,float height,vec3 dir,float t,float dist){
     return (mid-edge)*(.20*relief/span)*attenuation;
 }
 
+// Rolling open water. Each train has a narrow crest and a broad trough, and
+// drags the shorter trains towards its own crest, so ripples bunch up on the
+// ridges as they do in wind. Returns the height in 0..1 and its gradient.
+vec3 rollingSea(vec2 p,float t,int trains,float footprint){
+    float k=.92,w=1.,sum=0.,h=0.;
+    vec2 g=vec2(0.);
+    for(int i=0;i<17;i++){
+        if(i>=trains)break;
+        // Spread the trains about the wind instead of over all directions.
+        float turn=.62+1.75*sin(float(i)*2.399+.6);
+        vec2 dir=vec2(cos(turn),sin(turn));
+        float phase=dot(dir,p)*k-t*1.55*sqrt(k)+float(i)*1.93;
+        float crest=exp(sin(phase)-1.);
+        float rise=crest*cos(phase);
+        float seen=w*(1.-smoothstep(.55,2.2,k*footprint));
+        h+=seen*crest+(w-seen)*.466;
+        g+=seen*rise*k*dir;
+        p-=dir*rise*w*.42;
+        sum+=w;
+        k*=1.215;
+        w*=.80;
+    }
+    return vec3(h,g)/sum;
+}
+// Follow the view ray down to the first crest it meets. Near crests then
+// cover the troughs behind them and leave a dark edge, without extra geometry.
+vec2 rollingSlope(vec2 x,vec3 dir,float t,float dist,float shelter){
+    float relief=1.70*solLiquid.x*(1.-.30*solOptics.z*solSun.z)*shelter;
+    if(relief<.004)return vec2(0.);
+    float footprint=dist*1.35/(max(360.,ScreenSize.y)*max(.10,abs(dir.y)));
+    float near=(1.-smoothstep(26.,58.,dist))*smoothstep(.0,.03,-dir.y);
+    if(near>.001){
+        // Bound the walk at grazing angles so distant water stays stable.
+        vec2 span=dir.xz/max(.085,-dir.y)*relief*near*.70;
+        float s=.0,before=0.,gap=0.;
+        for(int i=1;i<=12;i++){
+            s=float(i)/12.;
+            gap=rollingSea(x+span*s,t,6,footprint).x-(1.-s);
+            if(gap>0.)break;
+            before=gap;
+        }
+        s-=(gap>0.?gap/max(.0001,gap-before):0.)/12.;
+        x+=span*s;
+    }
+    vec2 g=rollingSea(x,t,17,footprint).yz;
+    // Keep some roughness far out. It breaks the horizon and lamps into
+    // short vertical glints instead of a clean mirror.
+    return -g*relief*(1.+.55*smoothstep(18.,70.,dist));
+}
+
 vec2 waves(vec2 x,float height,vec3 dir){
     float t=solClock.x*solWaves.x;
     vec2 rel=x-vec2(CameraBlockPos.xz)+CameraOffset.xz;
@@ -137,6 +200,13 @@ vec2 waves(vec2 x,float height,vec3 dir){
     float rain=(cell>>30u)!=0u?1.-solSun.z:0.;
     vec2 drops=rain>0.?rainSlope(x,dist)*local:vec2(0.);
     float shelter=mix(1.,.79+.21*smoothstep(.0,3.8,waterDepth(area)),local);
+    // The rolling surface serves the Solstice and PTGI styles. Renewed keeps
+    // the earlier, flatter river. Sheltered shallows stay calm and clear.
+    if(!useRenewed()){
+        float open=mix(1.,.34+.66*smoothstep(.8,5.,waterDepth(area)),local);
+        vec2 sea=rollingSlope(x,dir,t,dist,open*(1.+.34*rain));
+        return sea+swell.xy*.55*shelter+drops;
+    }
     if(solStyle.x>.005){
         vec2 g=oceanSlope(x,floor(height)+.875,dir,t,dist);
         return (swell.xy+g*(1.15+.37*rain+.42*nightSky()))*shelter+drops;
@@ -191,22 +261,36 @@ vec2 refractedSun(){
     vec3 ray=refract(-sunDir(),vec3(0.,1.,0.),.7502);
     return ray.xz/max(.33,-ray.y);
 }
-// Refracted folds with a varying focal length. Broader ridges conserve
-// less contrast, and the surface drift breaks up coherent streaks.
+// Sunlight focused by the surface falls on the bed as a web of thin, bright
+// filaments. The web is the set of points equally far from two drifting
+// crests. It is bent by the slower swell so that no cell keeps its shape.
+float causticWeb(vec2 p,float t,float width){
+    vec2 cell=floor(p),f=p-cell;
+    float a=9.,b=9.;
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+        vec2 o=vec2(i,j);
+        float h=solHash(cell+o),k=solHash(cell+o+vec2(37.2,11.8));
+        vec2 r=o+.5+.40*sin(t*(.72+.55*h)+6.2832*vec2(h,k))-f;
+        float d=dot(r,r);
+        if(d<a){b=a;a=d;}else b=min(b,d);
+    }
+    float gap=(sqrt(b)-sqrt(a))/width;
+    return 1./(1.+gap*gap*(1.+gap));
+}
 float causticField(vec2 p,float depth){
     float t=solClock.x*solWaves.x;
     vec2 at=p-depth*refractedSun();
     vec2 lens=vec2(noise2(at*.76-vec2(.22,-.13)*t),noise2(at*1.07+t*.19+17.));
-    vec2 st=(at+.77*lens)*1.23;
-    st+=.19*sin(st.yx*2.85+vec2(.94,-.68)*t+4.*lens);
-    vec2 h=vec2(noise2(st+vec2(.34,.26)*t),noise2(mat2(.85,.96,-.96,.85)*st-t*.42+8.));
-    float blur=sat(solWaves.w*(.14+1.22*smoothstep(.12,.89,lens.x))+.035*depth);
-    float width=mix(.021,.116,blur);
-    vec2 l=abs(h-.5)/width;
-    vec2 band=exp(-l*l);
-    float shape=sat(dot(band,vec2(.79,.58))+.24*band.x*band.y);
-    float causticMask=smoothstep(.19,.82,noise2(at*.49+.121*t)+.21*lens.y);
-    return shape*mix(1.,.23,blur)*(.13+.87*causticMask)*exp(-depth*.147);
+    vec2 st=(at+.62*lens)*1.18;
+    st+=.13*sin(st.yx*3.1+vec2(.94,-.68)*t+4.*lens);
+    // Shallow water is still out of focus. Lines are crispest at about
+    // two blocks and spread out again on the way down.
+    float blur=sat(solWaves.w*(.10+.55*lens.x)+.045*depth+.20*(1.-smoothstep(.1,1.2,depth)));
+    float width=mix(.050,.24,blur);
+    float web=causticWeb(st,t,width);
+    web*=.42+1.05*causticWeb(mat2(.8,.6,-.6,.8)*st*.63+4.7,t*.81,.34);
+    float drift=.36+.64*smoothstep(.22,.78,noise2(at*.31+.09*t)+.18*lens.y);
+    return web*drift*mix(1.,.42,blur)*exp(-depth*.135);
 }
 float waterDepth(vec2 p){
     vec2 k=floor(p-.5)+.5;

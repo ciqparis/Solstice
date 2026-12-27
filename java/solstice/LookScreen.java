@@ -130,7 +130,7 @@ public final class LookScreen extends Screen {
         g.fill(x-6,y-4,x+w+4,y+extra+188,0xc80a151c);
         g.fill(x-6,y-4,x+w+4,y-2,0xffffca88);
         g.text(font,"S O L S T I C E",x+3,y+8,0xffffd598);
-        g.text(font,"0.12",x+w-30,y+8,0xffafe7da);
+        g.text(font,"1.0",x+w-30,y+8,0xffafe7da);
         g.fill(x+1,y+extra+113,x+w-2,y+extra+114,0x68ffd598);
         g.centeredText(font,"Presets replace all sliders    /    Esc to save",width/2,y+extra+173,0xffb3d4d7);
     }

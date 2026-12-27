@@ -1,8 +1,8 @@
-# Solstice 0.12.0 • Minecraft Java 26.4.1
+# Solstice 1.0 • Minecraft Java 26.4.1
 
 Solstice is a client-side Fabric mod for Minecraft's Vulkan renderer. It adds layered clouds, volumetric light and fog, animated water, soft shadows and film controls. 
 
-**[Download the 0.12.0 mod](dist/Solstice-0.12.0%2B26.4.1.jar?raw=true)** · [SHA-256 checksum](dist/SHA256SUMS) · [Build from source](#local-verification-and-build)
+**[Download the 1.0 mod](dist/Solstice-1.0.0-rain%2B26.4.1.jar?raw=true)** · [SHA-256 checksum](dist/SHA256SUMS) · [Build from source](#local-verification-and-build)
 
 Close Minecraft and put the JAR in the instance's `minecraft/mods` folder. Remove older Solstice JARs from that folder first. Use Fabric Loader 0.20.1 or later, Java 25 and the Vulkan backend. Keep Sodium 0.9.4 for Minecraft 26.4 installed separately to match the tested setup.
 
@@ -10,10 +10,21 @@ Launch the **26.4.1** Fabric instance in Prism. Enter the Overworld, close chat 
 
 ## Screenshots
 
-![Daylight](screenshots/Daylight.jpg)
-![Night](screenshots/Night.jpg)
+![Rain comparison](screenshots/Before-after-rain.jpg)
 
 [Browse all screenshots](screenshots/)
+
+## New in 1.0
+
+- **Indirect light.** Sunlit ground and walls pass light and colour on to their surroundings. The sun's shadow map doubles as a list of sunlit surfaces, so a sun patch lights a room even when it is behind you. No rays are traced through the world.
+- **Lamps** fall off with the square of the distance, light the faces turned towards them and are blocked by walls. The game's own block light tells what is in between.
+- **Rooms** receive the sun at full strength through windows, and daylight fades slowly towards the back. Slabs and stairs used as roofs no longer let sunlight through.
+- **Shadows** follow exact block outlines, are darker, and continue past 40 blocks for objects on the screen.
+- **Film grain** resembles 1960s stock: soft clumps, 24 patterns a second, strongest in dim areas. Lens → Film & light → Film grain sets the amount.
+- **Sky and water.** Many more stars, meteors, relit photographic clouds, a rainbow after rain and steeper night waves.
+- **Lens.** Sharpening, flare, dust, raindrops and underwater sway.
+
+Not yet tested in the game. The build passes `check.py` and all shaders compile for Vulkan offline.
 
 ## Matching the river and night views
 
@@ -45,8 +56,8 @@ Press **O → Lens → Film & light**. The two tabs change the look live. **Bypa
 | Light | Canopy shade | 79% | Darkens gaps in the canopy and the ground beneath trees. Uses the cast shadow and shadow depth settings. |
 | Film | Soft focus | 20% | Softens textures most strongly on bright days. Set to zero for the sharpest terrain. |
 | Film | Diffusion | 38% | Spreads light around highlights and reduces bright surface clipping. Bloom remains independently adjustable in Weather. |
-| Film | Film grain | 40% | Adds fine monochrome grain to midtones. Set to zero for clean stills. |
-| Film | Grain size | 1.00 px | Changes the size of the grain from one to three physical pixels. |
+| Film | Film grain | 40% | Adds coarse, moving grain like 1960s film, strongest in dim areas. Set to zero for clean stills. |
+| Film | Grain size | 1.00 px | Changes the size of the grain from one to three times its base size. The base follows the window height. |
 | Film | Chromatic aberration | 42% | Adds subtle radial colour separation near the corners. The image centre stays aligned. |
 
 The default preserves blue skies, shaded greens and clear water. Direct light and fog respond to weather. The colour grade follows solar elevation, so the existing sunset, rain and night looks still take over. **Grade → Color grading → Auto → Day warmth** and **Grade → Warmth** are the earlier colour controls. **Golden light** adjusts the extra daylight treatment. The menu and HUD remain sharp.
@@ -114,6 +125,8 @@ The same air extends across mountains, sky and clouds. Haze thins with altitude,
 
 ## Rain, water and shadows
 
+- **Falling rain** is drawn by the shader as drops that stand in the world. They slant in the wind, stop at roofs and treetops, and glow near lamps. **Rain sheen** sets the strength of the drops, the damp ground and the wet walls. Dry biomes get none.
+- **Wet surfaces.** Water collects in puddles with a damp shore. Drops leave spreading rings on puddles and lakes. Exposed walls darken and carry thin streams, and ground below trees turns damp.
 - **Rain puddles** form over roughly ten seconds of steady rain. In Weather, use **Puddles** to change coverage, **Drying time** to set how long a saturated surface takes to dry once the weather clears, and **Ripples** to change the impact rings. The Cinematic defaults are 88%, 120 seconds and 75%. Set Puddles to zero for wet ground alone. Set Rain sheen to zero as well for dry ground.
 - **Water** now uses one travelling swell for surface height and reflection normals. Wind bends the shorter crests. Shallow water lets more of the bed show through while deep water takes on a blue-green tint. Refraction bends the view according to depth and distance, with less colour fringing along the shore.
 - **Shadows** has a new **Shadow depth** slider that controls the remaining skylight in cast shadows. Cinematic uses 98% Cast shadows, 27% PCSS softness and 74% Shadow depth. Reducing softness sharpens the edges. Raising depth darkens the interior.
@@ -121,7 +134,7 @@ The same air extends across mountains, sky and clouds. Haze thins with altitude,
 
 ## Getting the look
 
-**Kappa uses its own response throughout the day.** The Daylight AgX control is disabled for this mode. On Grade, use **SEUS curve** to control when bright colours begin to soften. The Cinematic preset uses **3.40** for gentler highlights. Set **5.00** to match the curve setting in your copy of SEUS Renewed 1.0.1. SEUS curve is enabled only in SEUS mode. Exposure, bloom, sky and light are calibrated to Solstice, so the complete image will differ from SEUS.
+**Kappa uses its own response at dusk and night.** In clear daylight it hands over to a neutral AgX camera curve. The Daylight AgX control is disabled for this mode. On Grade, use **SEUS curve** to control when bright colours begin to soften. The Cinematic preset uses **3.40** for gentler highlights. Set **5.00** to match the curve setting in your copy of SEUS Renewed 1.0.1. SEUS curve is enabled only in SEUS mode. Exposure, bloom, sky and light are calibrated to Solstice, so the complete image will differ from SEUS.
 
 Existing settings load automatically. The new shadow pair replaces the previous preset values only when both still match an old preset. A customised pair stays unchanged. As in 0.4, old ACES blend settings give way to the tone map selector and legacy bloom and caustics defaults migrate on load. Pressing a preset button replaces all settings. Use **Effects** for an instant comparison or **Water** to switch the water effects separately.
 
@@ -154,7 +167,7 @@ Kappa mode adapts the default ACES_AP1_SRGB operator from RRe36’s Kappa v5.3. 
 
 The SEUS option uses the cone coupling and power compression from Sonic Ether's SEUS Renewed 1.0.1, by Cody Darr. Solstice evaluates the same operator algebraically with a tunable exponent. The exposure and grading pipeline is specific to this mod. Kappa 5.3 inspired the cloud height profiles, erosion, scattering, low-light colour response, selective vibrance and glare. The build references no external pack at runtime. 
 
-The eleven passes calculate cloud shadows, render the sky, integrate light shafts in four distance ranges, composite the world, resolve edges, camera motion and optional focus, compute diffusion and gather highlights at three sizes, measure exposure and solar visibility, then apply lens effects and the display transform. The water shader estimates cloud transmission along the light direction to dim sun and moon glints under clouds. The shader estimates shafts through gaps in the landscape and softens glare when the sun moves behind terrain or clouds. Moonlight and twilight use separate colours.
+The thirteen passes calculate cloud shadows, render the sky, gather and smooth indirect light, integrate light shafts in four distance ranges, composite the world, resolve edges, camera motion and optional focus, compute diffusion and gather highlights at three sizes, measure exposure and solar visibility, then apply lens effects and the display transform. The water shader estimates cloud transmission along the light direction to dim sun and moon glints under clouds. The shader estimates shafts through gaps in the landscape and softens glare when the sun moves behind terrain or clouds. Moonlight and twilight use separate colours.
 
 ## Rendering and limits
 
@@ -165,7 +178,7 @@ The eleven passes calculate cloud shadows, render the sky, integrate light shaft
 - Puddles are a visual layer. They use the highest rain-exposed surface in each nearby column, including full opaque blocks and dirt paths. Sand, gravel and dirt retain less water. Slabs, stairs, leaves, snow and ice are excluded. The effect fades near the edge of the local survey. Wetness resets when the client changes worlds or dimensions. It never writes to the world.
 - The surface combines animated swells, wind and rain ripples, angle-dependent Fresnel reflections, depth-dependent absorption, highlights and depth-checked refraction. Screen-space reflections use visible geometry and fall back to nearby terrain colours and sky near the screen edges. Fine details can disappear as the camera turns.
 - PCSS uses a blocker search and variable filter width for softer shadows with distance from the caster. The local shadow map covers an 80 × 80 block area around the camera and approximates blocks and foliage. Complex shapes can cast simplified shadows. The player uses a separate six-part shadow approximation. Equipment and other entities are omitted. The shadow is hidden while swimming, sleeping, gliding, invisible or in spectator mode.
-- Ambient occlusion and single-bounce global illumination use screen depth and colours. Geometry outside the frame cannot contribute to this bounce. Leaf scattering approximates light transmitted through backlit foliage.
+- Bounced sunlight comes from the local shadow map, about 40 blocks around the camera, including surfaces outside the frame. Bounce from lamps and ambient occlusion use screen depth and colours only. Light can bleed through thin walls. Leaf scattering approximates light transmitted through backlit foliage.
 - Ray-marched clouds, fog and light shafts use adjustable sampling. Underwater, coloured fog and sunlight change with distance. Bloom spreads light from bright and emissive areas.
 - Coloured light is estimated from up to 128 nearby emissive blocks. Each local region uses its four strongest sources and the game's own block light to approximate visibility. Moving lights use distance and surface orientation. They can bleed through thin walls. They are visual only and never affect game light levels or mob spawning. The colour choices include amber lanterns, cyan soul fire and mint sea lanterns.
 - Tested with [Sodium 0.9.4 for Fabric](https://modrinth.com/mod/sodium/version/Q5eO2uNw) and vanilla textures. The Sodium adapter targets this specific version. Keep Sodium as a separate mod. The Nether and End keep vanilla rendering. Other renderers and resource packs are untested.
@@ -174,10 +187,10 @@ The eleven passes calculate cloud shadows, render the sky, integrate light shaft
 
 Use one Solstice version in `minecraft/mods`. Keep Sodium 0.9.4 for Fabric 26.4 installed separately for the tested configuration. The client uses Minecraft's built-in Vulkan backend. No extra shader loader is needed.
 
-Close Minecraft before rolling back. Move `Solstice-0.12.0+26.4.1.jar` outside the mods folder. Restore the saved 0.11 JAR from your local backup. The rollback files and settings stay outside this repository. To restore the original settings too, back up your current config and copy the saved `solstice.properties` to `minecraft/config`. Leave Sodium in place.
+Close Minecraft before rolling back. Move `Solstice-1.0.0+26.4.1.jar` outside the mods folder and put back [0.12.0](dist/Solstice-0.12.0%2B26.4.1.jar?raw=true). The rollback files and settings stay outside this repository. To restore the original settings too, back up your current config and copy the saved `solstice.properties` to `minecraft/config`. Leave Sodium in place.
 
 ## Local verification and build
 
-The release was tested in an isolated 26.4.1 Fabric 0.20.1 single-player world with Sodium 0.9.4, Java 25 and Vulkan via MoltenVK on Apple M1. The tests covered day and night grading, mist, sunset, rain, held and dropped lights, player shadow, the water style selector, lens settings and underwater views. Improved Transparency was off during testing. No performance benchmark was run for 0.12.
+Version 0.12 was tested in an isolated 26.4.1 Fabric 0.20.1 single-player world with Sodium 0.9.4, Java 25 and Vulkan via MoltenVK on Apple M1. The tests covered day and night grading, mist, sunset, rain, held and dropped lights, player shadow, the water style selector, lens settings and underwater views. Improved Transparency was off during testing. No performance benchmark was run for 0.12.
 
 From the repository root on Apple Silicon run `python3 build.py`, followed by `python3 check.py`. Use the 26.4.1 libraries and metadata from Prism with Fabric Loader 0.20.1 and LWJGL 3.4.3-mojang. The build uses ElyPrismLauncher's java-runtime-epsilon by default. Set `PRISM_DIR` to change the Prism data folder or `SOLSTICE_JDK` to point to a JDK 25 home. The checks cover the render graph, settings, lens kernel weights, projected cloud coordinates, buffer size, wetness timing, packed surface data, HDRI channels, settings migration, CPU comparisons of the Kappa spline, AgX and Renewed curves with their local references and JAR contents. No game files or launch credentials are included in the source.

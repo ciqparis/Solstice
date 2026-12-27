@@ -173,12 +173,12 @@ for rgb in itertools.product((0.,.0001,.004,.018,.1,.18,.55,1.,2.,4.,16.),repeat
 assert agxError<.000003, agxError
 assert 'clearDayAgX(L)' in (shaders/'finish.fsh').read_text()
 print('Daylight AgX comparison for 1331 RGB triples. Maximum display error',agxError)
-with zipfile.ZipFile(root/'build/Solstice-0.12.0+26.4.1.jar') as jar:
+with zipfile.ZipFile(root/'build/Solstice-1.0.0+26.4.1.jar') as jar:
     assert jar.testzip() is None
     for f in (root/'resources').rglob('*'):
         if f.is_file() and not f.name.startswith('.'):
             assert jar.read(f.relative_to(root/'resources').as_posix())==f.read_bytes()
-    assert json.loads(jar.read('fabric.mod.json'))['version']=='0.12.0+26.4.1'
+    assert json.loads(jar.read('fabric.mod.json'))['version']=='1.0.0+26.4.1'
     assert all(not x.startswith(('lab/','net/','com/','assets/minecraft/')) for x in jar.namelist())
 print('JAR matches all source resources')
 

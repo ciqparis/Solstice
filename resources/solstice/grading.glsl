@@ -97,7 +97,12 @@ vec3 gradeDisplay(vec3 source){
         dark=vec3(-.040,.014,.026)*daylight();
         mid=vec3(-.027,.007,.018)*daylight();
         bright=vec3(-.022,.001,.012)*daylight();
-        channels+=vec2(.12,.33)*daylight();
+        // Clear daylight is left to the camera curve. Only a trace of the
+        // cool print remains, so stone, sand and cloud read as neutral.
+        float plainDay=openDay();
+        dark*=1.-.72*plainDay;mid*=1.-.82*plainDay;bright*=1.-.92*plainDay;
+        // Olive meadows at golden hour, natural leaf green at noon.
+        channels+=vec2(.12+.65*goldenHour(),.33-.25*plainDay)*daylight();
         satScale=.94+.13*nightSky();
     }
     vec3 bias=dark*zones.x+mid*zones.y+bright*zones.z;
@@ -109,7 +114,7 @@ vec3 gradeDisplay(vec3 source){
     vec3 sunset=vec3(.118,.021,-.088)*golden*(1.-.69*waterBlue)
                *(.25*zones.x+zones.y+.88*zones.z);
     vec3 moon=vec3(-.052,-.007,.102)*night*(.66+.34*zones.x);
-    vec3 overcast=vec3(-.066,.002,.079)*rain*(1.+.21*storm());
+    vec3 overcast=vec3(-.038,.002,.046)*rain*(1.+.21*storm());
     bias*=1.-autoMix*cool*.81;
     bias+=autoMix*(sunset+(1.-.94*protect)*(moon*(1.-.66*rain)+overcast));
     satScale*=1.-autoMix*rain*(.14+.09*storm())*(1.-protect);
@@ -139,15 +144,16 @@ vec3 gradeDisplay(vec3 source){
     vec3 target=tone+satScale*(chroma-luma(chroma))+(bias-luma(bias))*mask;
     vec3 graded=gradeGamut(target,tone);
     if(film==6){
+        float plainDay=openDay();
         float outdoors=daylight()*smoothstep(.015,.66,solClimate.y)*(1.-solOrigin.z);
         float sunlit=outdoors*(1.-.76*roseDusk());
         // Lift the toe to the cool colour of open shade, then compress
         // sunlit midtones and whites with a continuous shoulder.
-        vec3 toe=vec3(.091,.123,.131)*(1.-smoothstep(.015,.445,y));
-        vec3 emulsion=graded*vec3(.852,.876,.891)+toe;
+        vec3 toe=vec3(.006,.015,.021)*(1.-smoothstep(.015,.445,y));
+        vec3 emulsion=graded*vec3(.945,.958,.962)+toe;
         float grass=smoothstep(.021,.17,graded.g-graded.b)*smoothstep(.29,.64,y);
-        emulsion+=vec3(.060,.024,-.020)*grass;
-        emulsion-=vec3(.025,.036,.050)*smoothstep(.52,.98,y);
+        emulsion+=mix(vec3(-.018,-.052,-.078),vec3(-.046,-.062,-.088),plainDay)*grass;
+        emulsion-=vec3(.030,.040,.062)*smoothstep(.52,.98,y);
         float skyBlue=smoothstep(.032,.19,graded.b-graded.r)*smoothstep(.34,.62,y);
         emulsion*=1.-vec3(.14,.11,.10)*skyBlue;
         graded=mix(graded,emulsion,sunlit);

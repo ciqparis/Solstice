@@ -1,5 +1,10 @@
 // Integrate visible gaps toward the light, including the cloud alpha
 // stored alongside the procedural sky. Fade at the viewport boundary.
+// The upper part of the shared light target.
+vec4 shaftAt(vec2 uv){
+    vec2 px=clamp(uv*vec2(512.,320.),vec2(.5),vec2(511.5,319.5));
+    return textureLod(ShaftSampler,(px+vec2(0.,400.))/vec2(640.,720.),0.);
+}
 float shaftOpening(vec2 uv,vec3 d,out float streak){
     streak=0.;
     vec3 key=skyKey();
@@ -118,7 +123,8 @@ float pollen(vec3 camera,vec3 anchor,vec3 ray,float path){
         travel+=take*stride;
     }
     float forward=pow(sat(dot(ray,sunDir())),4.);
-    return intensity*sum*(.65+1.23*forward);
+    // Motes glint towards the sun. Elsewhere they would pass for stars.
+    return intensity*sum*(.16+1.50*forward);
 }
 // Integral of a triangular vertical profile. Even a steep downward ray
 // crossing a whole fog layer in one step sees its correct optical depth.
@@ -137,7 +143,7 @@ float brokenLight(float path,vec3 d,float facing){
     if(solSkyLook.w<.001 || solSun.y<=.065 || path<12. || solAir.z<=.001 || solVolume.y<.001)return 0.;
     vec4 extent=clamp((path-vec4(12.,55.,126.,220.))/vec4(43.,71.,94.,120.),0.,1.);
     vec4 weight=extent*vec4(.155,.36,.33,.155);
-    vec4 center=textureLod(ShaftSampler,texCoord,0.);
+    vec4 center=shaftAt(texCoord);
     vec4 key=solVP*vec4(sunDir(),0.);
     vec2 diff=key.xy-(texCoord*2.-1.)*key.w;
     vec2 side=normalize(vec2(-diff.y,diff.x)+1e-6)*vec2(.625,1.);
@@ -145,12 +151,15 @@ float brokenLight(float path,vec3 d,float facing){
     vec4 around=vec4(0.);
     for(int i=0;i<3;i++){
         vec2 shift=side*spread*(.59+float(i)*.83);
-        around+=textureLod(ShaftSampler,clamp(texCoord+shift,.001,.999),0.);
-        around+=textureLod(ShaftSampler,clamp(texCoord-shift,.001,.999),0.);
+        around+=shaftAt(texCoord+shift);
+        around+=shaftAt(texCoord-shift);
     }
     float beamLight=dot(weight,center);
     float diffLight=dot(weight,center-around/6.);
-    float balance=max(-.12,diffLight*1.68)+beamLight*.075;
+    // A high sun lights parallel columns that read as a flat curtain from
+    // the side. Keep the effect for views that look up towards the light.
+    float toward=smoothstep(.34,.90,facing)*(1.-.80*smoothstep(.50,.93,solSun.y));
+    float balance=(max(-.12,diffLight*1.68)+beamLight*.075)*toward;
     return balance*solSkyLook.w*smoothstep(.065,.24,solSun.y)
         *(.29+.94*facing*facing)*smoothstep(-.40,-.03,d.y);
 }
@@ -166,18 +175,24 @@ vec3 airVolume(vec3 base,vec3 d,float path,float opening,float streak){
     // Thin the upper column quickly. A dense low bank can coexist
     // with an unobscured patch of sky above the observer.
     sigma*=1.-.56*clearSunlight()*smoothstep(.055,.54,d.y);
+    // Evening mist lies on the ground. Lift it off the cloud colour above.
+    sigma*=1.-.58*goldenHour()*smoothstep(.045,.40,d.y);
+    sigma*=1.-.86*roseDusk()*smoothstep(-.005,.135,d.y);
     vec3 ambient=skyLightInAir(d);
     vec3 solar=directInAir(d);
     vec3 anchor=camera+vec3(solOrigin.x,0.,solOrigin.y);
     vec3 key=skyKey();
     float alignKey=sat(dot(d,key));
     float sunrise=smoothstep(-.16,.045,solSun.y)*(1.-smoothstep(.20,.72,solSun.y))*smoothstep(.0,.56,solSun.x);
-    float valleyPower=solCelestial.z*(.56+3.1*roseDusk()+8.9*sunrise+.50*moisture+.23*nightSky());
-    float mistLevel=solDay.y*(.43+.52*clearSunlight())*(1.-.37*moisture);
+    float valleyPower=solCelestial.z*(.56+2.5*roseDusk()+8.9*sunrise+.50*moisture+.23*nightSky());
+    float mistLevel=solDay.y*(.52-.34*clearSunlight()+.30*goldenHour())*(1.-.37*moisture);
     float poolLevel=60.+46.*solDiurnal.w;
     float poolWidth=12.+4.*moisture+5.*sunrise;
     float shaftPhase=.065+.53*pow(alignKey,3.)+.31*pow(alignKey,15.);
     shaftPhase*=1.-.51*lowSun()*smoothstep(.82,.99,alignKey);
+    // Cloud gaps far from the camera should shade the ground, not hang
+    // a bright wall in the air when the sun is overhead.
+    shaftPhase*=1.-.72*smoothstep(.48,.90,solSun.y)*(1.-smoothstep(.62,.97,alignKey));
     float rays=solAir.y*(1.-.66*roseDusk())*solSun.z*smoothstep(-.014,.14,solSun.y);
     vec3 shafts=beam()*rays*shaftPhase;
     shafts*=mix(vec3(1.),vec3(1.29,1.102,.841),clearSunlight()*solDay.x);
@@ -254,7 +269,7 @@ vec3 airVolume(vec3 base,vec3 d,float path,float opening,float streak){
         float cloud=cloudLight(anchor+d*t);
         float scatter=mix(1.,.88+.20*broad,moisture*.65*solVolume.z);
         vec3 source=ambient*(.69+.31*visibility)*mix(1.,cloud,.28+.28*rainfall())*scatter
-                    +solar*visibility*cloud*(.69+.31*opening);
+                    +solar*visibility*mix(1.,cloud,1.-.55*smoothstep(.48,.90,solSun.y))*(.69+.31*opening);
         // The local atlas resolves foliage. Outside it the cloud shadow
         // map continues the beams through the air up to the cloud base.
         // Emphasise individual lit columns, especially near foliage.

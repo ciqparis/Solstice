@@ -32,8 +32,10 @@ float densityCloud(vec3 p,float h,bool fine){
     float weather=noise2(g*.49+vec2(8.7,1.3));
     float cells=noise2(g*1.12);
     float growth=noise3(p*2.7);
-    float field=.31*weather+.48*cells+.21*growth;
-    float cutoff=.739+.077*nightSky()*solSun.z-.445*solAir.z-.405*(solLayers.y-.54)-.205*rainfall()-.075*storm();
+    // Favour the broad cells so banks merge into large masses with
+    // open sky between them instead of many separate puffs.
+    float field=.42*weather+.43*cells+.15*growth;
+    float cutoff=.739+.125*nightSky()*solSun.z-.445*solAir.z-.405*(solLayers.y-.54)-.205*rainfall()-.075*storm()-.090*roseDusk();
     // Dense updrafts rise higher and retain more structure at the top.
     float tower=smoothstep(.33,.86,.54*weather+.46*cells);
     float cap=smoothstep(.19,.89+.105*tower,h);
@@ -46,19 +48,22 @@ float densityCloud(vec3 p,float h,bool fine){
     q+=vec3(.62,-.37,.54)*(warp-.5);
     float dome=billow(q);
     float swell=smoothstep(.03,.46,h);
-    body+=(dome-.515)*(.135+.088*swell)+.103*(warp-.5);
+    // Billows model the surface of an established cloud. Fade them where
+    // the footprint is thin, otherwise each lobe turns into a loose ball.
+    float mass=smoothstep(-.10,.085,body);
+    body+=(dome-.515)*(.040+.072*mass+.075*swell*mass)+.088*(warp-.5)-.022*(1.-mass);
     if(body<-.126)return 0.;
     if(fine && body<.27){
         vec3 fold=q*2.41+vec3(.49,-.61,.39)*growth;
         float curl=noise3(fold+vec3(3.2,1.7,-.9));
         vec3 tip=fold*1.88+vec3(.64,-.52,.71)*curl;
-        float edge=.114*(billow(fold+curl*.37)-.53)+.094*(curl-.50);
+        float edge=.060*(billow(fold+curl*.37)-.53)+.112*(curl-.50);
         edge+=.080*(noise3(tip)-.52);
         if(solAir.w>.40)edge+=.058*(noise3(tip*2.6+1.6*dome)-.55);
         body+=edge*(1.-smoothstep(.055,.215,body))*(.74+.30*swell);
     }
     float shape=smoothstep(.0,.095,h)*(1.-smoothstep(.62,1.,h));
-    return smoothstep(-.046,.125,body)*shape*smoothstep(0.,.18,solLayers.y)*smoothstep(0.,.17,solAir.z);
+    return smoothstep(-.050,.168,body)*shape*smoothstep(0.,.18,solLayers.y)*smoothstep(0.,.17,solAir.z);
 }
 vec3 skyKey(){return solSun.y<0.?-sunDir():sunDir();}
 vec2 cloudPlane(vec3 point){
@@ -92,13 +97,16 @@ vec4 middleDeck(vec3 ray,bool detail,float limit){
     float samples=detail?15.+32.*solAir.w+23.*solAir.w*(1.-smoothstep(.07,.38,abs(dy))):5.;
     int count=int(ceil(samples));
     float stride=(endD-start)/samples;
-    float jitter=detail?.5+(solHash(gl_FragCoord.xy)-.5)*mix(.25,.68,smoothstep(4.,11.,stride)):.5;
+    // Gradient noise spreads the error evenly over neighbours, so the upscale
+    // to the screen blends it away. White noise left visible clumps.
+    float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float jitter=detail?.5+(dither-.5)*mix(.25,.68,smoothstep(4.,11.,stride)):.5;
     float clear=solSun.z,day=daylight(),duskMix=dusk();
     vec3 key=skyKey();
     float mu=dot(ray,key),face=sat(mu);
     float silver=pow(face,32.)+.72*pow(face,130.);
-    float phase=.73+.34*pow(sat(-mu),3.)+.32*pow(face,5.)+.96*silver;
-    vec3 top=mix(vec3(.061,.076,.099),vec3(.64,.74,.91),day);
+    float phase=.70+.30*pow(sat(-mu),3.)+.32*pow(face,5.)+.96*silver;
+    vec3 top=mix(vec3(.061,.076,.099),vec3(.640,.715,.815),day);
     top=mix(top,vec3(.44,.365,.54),duskMix*clear*.78);
     vec3 fill=top*(1.-.29*storm());
     vec3 tint=mix(vec3(.15,.17,.205),sunCloud(),smoothstep(-.125,.02,solSun.y));
@@ -130,12 +138,14 @@ vec4 middleDeck(vec3 ray,bool detail,float limit){
             roof=.22*rho+.45*a+.33*b;
         }
         float single=exp(-od);
-        float multi=.33*exp(-od*.44)+.108*exp(-od*.13);
+        float multi=.36*exp(-od*.40)+.150*exp(-od*.105);
         float powder=1.-exp(-4.2*rho);
         float shaping=solSkyLook.z*(.31+.69*day)*(.54+.46*clear);
         float under=smoothstep(.09,.85,roof)*(1.-smoothstep(.2,.82,h));
         float scatter=.43+.53*h+.17*single;
-        scatter*=1.-shaping*(.36*under+.22*roof);
+        // Ground and sky bounce keep daytime bases light grey.
+        scatter*=1.-shaping*(.24*under+.13*roof);
+        scatter+=.20*day*clear*(1.-h)*under;
         vec3 light=fill*scatter*(.95-.17*powder);
         float rim=(.42+silver*.80)*single*(1.-roof*.72);
         float diffuse=(single*phase+multi)*(.46+.32*h+.18*powder);
@@ -166,7 +176,7 @@ float stratus(vec3 wp,float h){
     float weather=noise2(p*.61);
     float turbulence=noise3(vec3(p*2.7,h*1.67));
     float field=.55*weather+.26*noise2(p*1.35)+.19*turbulence;
-    float edge=.80+.056*nightSky()*solSun.z-.315*solLayers.x-.22*(solAir.z-.54)-.195*rainfall();
+    float edge=.80+.090*nightSky()*solSun.z-.315*solLayers.x-.22*(solAir.z-.54)-.195*rainfall();
     float profile=abs(h-.39);
     float mass=field-edge-.45*profile*profile;
     if(mass<-.11)return 0.;
@@ -180,8 +190,11 @@ float cirrus(vec3 wp,float h){
     q=mat2(.91,.414,-.414,.91)*q;
     q.y+=.59*noise2(q*.97)+.143*noise2(q*3.15);
     float veil=cloudField(q*vec2(.85,3.8),4);
-    veil+=.143*(noise2(q*vec2(4.3,36.))-.5)+.086*(noise2(q*vec2(13.,71.))-.5);
-    float edge=.76+.053*nightSky()*solSun.z-.355*solLayers.z-.20*(solAir.z-.54);
+    // Break the fibres up along their length so the finest strands
+    // never line up into concentric contours.
+    float fray=noise2(q*vec2(5.1,2.3)+7.);
+    veil+=.090*(noise2(q*vec2(4.3,23.)+2.6*fray)-.5)+.036*(noise2(q*vec2(17.,41.)-3.1*fray)-.5);
+    float edge=.76+.053*nightSky()*solSun.z-.355*solLayers.z-.20*(solAir.z-.54)-.055*roseDusk();
     return smoothstep(edge-.10,edge+.20,veil)*4.*h*(1.-h)
         *smoothstep(.0,.16,solLayers.z)*smoothstep(0.,.17,solAir.z);
 }

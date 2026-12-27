@@ -10,5 +10,5 @@ void main(){
     if(solSun.w<.5 || solOrigin.z>.5){fragColor=vec4(0.);return;}
     vec3 ray=normalize((solInv*vec4(texCoord*2.-1.,.000001,1.)).xyz);
     vec3 c=atmosphere(ray,true);
-    fragColor=vec4(c/(1.+.38*c),texture(DepthSampler,texCoord).r>1e-7?1.:deckOpacity*.97);
+    fragColor=vec4(c/(1.+.38*c)+dither8(),texture(DepthSampler,texCoord).r>1e-7?1.:deckOpacity*.97);
 }
