@@ -1,0 +1,5 @@
+{
+  "required": true, "package": "solstice.mixin", "compatibilityLevel": "JAVA_25",
+  "client": ["Uniforms","Shaders","Chains","WorldPass","Clouds","Keys","Survey","Rain","RainDrops","Filtering","SodiumLayout","SodiumPass"],
+  "injectors":{"defaultRequire":1}
+}

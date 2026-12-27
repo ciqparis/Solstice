@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1, "id": "solstice", "version": "0.11.0+26.4.1",
+  "name": "Solstice", "description": "Water, atmosphere and lighting for the built-in Minecraft renderer. Press O in a world.",
+  "environment":"client", "mixins":["solstice.mixins.json"],
+  "depends":{"fabricloader":">=0.20.1","minecraft":"26.4.1","java":">=25"}
+}

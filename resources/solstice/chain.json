@@ -1,0 +1,35 @@
+{
+ "targets":{
+   "shafts":{"width":512,"height":320}, "penumbra":{"width":384,"height":384},
+   "weather":{"width":896,"height":560}, "swap":{}, "resolved":{},
+   "scatter":{"width":320,"height":200},
+   "near_glow":{"width":640,"height":400},
+   "mid_glow":{"width":320,"height":200},
+   "far_glow":{"width":128,"height":80},
+   "meter":{"width":1,"height":1}
+ },
+ "passes":[
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:penumbra",
+  "inputs":[],"output":"penumbra"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:weather",
+  "inputs":[{"sampler_name":"Depth","target":"minecraft:main","use_depth_buffer":true}],"output":"weather"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:shafts",
+  "inputs":[{"sampler_name":"CloudMap","target":"penumbra","bilinear":true}],"output":"shafts"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:world",
+  "inputs":[{"sampler_name":"Shaft","target":"shafts","bilinear":true},{"sampler_name":"CloudMap","target":"penumbra","bilinear":true},{"sampler_name":"Weather","target":"weather","bilinear":true},{"sampler_name":"In","target":"minecraft:main","bilinear":true},{"sampler_name":"Depth","target":"minecraft:main","use_depth_buffer":true}],"output":"swap"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:resolve",
+  "inputs":[{"sampler_name":"In","target":"swap","bilinear":true},{"sampler_name":"Depth","target":"minecraft:main","use_depth_buffer":true}],"output":"resolved"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:scatter",
+  "inputs":[{"sampler_name":"In","target":"resolved","bilinear":true}],"output":"scatter"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:bloom",
+  "inputs":[{"sampler_name":"In","target":"resolved","bilinear":true}],"output":"near_glow"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:reduce",
+  "inputs":[{"sampler_name":"In","target":"near_glow","bilinear":true}],"output":"mid_glow"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:reduce",
+  "inputs":[{"sampler_name":"In","target":"mid_glow","bilinear":true}],"output":"far_glow"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:meter",
+  "inputs":[{"sampler_name":"In","target":"far_glow","bilinear":true},{"sampler_name":"Weather","target":"weather","bilinear":true}],"output":"meter"},
+ {"vertex_shader":"minecraft:core/screentriangle","fragment_shader":"solstice:finish",
+  "inputs":[{"sampler_name":"In","target":"resolved","bilinear":true},{"sampler_name":"Scatter","target":"scatter","bilinear":true},{"sampler_name":"Near","target":"near_glow","bilinear":true},{"sampler_name":"Mid","target":"mid_glow","bilinear":true},{"sampler_name":"Far","target":"far_glow","bilinear":true},{"sampler_name":"Meter","target":"meter"}],"output":"minecraft:main"}
+ ]
+}

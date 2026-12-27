@@ -1,0 +1,330 @@
+// Integrate visible gaps toward the light, including the cloud alpha
+// stored alongside the procedural sky. Fade at the viewport boundary.
+float shaftOpening(vec2 uv,vec3 d,out float streak){
+    streak=0.;
+    vec3 key=skyKey();
+    float power=solSun.y<0.?solCelestial.y:solAir.y;
+    if(power<.001 || key.y<.012 || solSun.z<.05 || solVolume.x<.01)return 1.;
+    vec4 clip=solVP*vec4(key,0.);
+    if(clip.w<.04)return 1.;
+    vec2 center=clip.xy/clip.w*.5+.5;
+    float edge=min(min(center.x,1.-center.x),min(center.y,1.-center.y));
+    float cone=smoothstep(.43,.88,dot(d,key))*smoothstep(-.40,.01,edge);
+    if(cone<.001)return 1.;
+    vec2 ray=center-uv;
+    float light=0.,weight=0.,wings=0.,core=0.;
+    vec2 side=vec2(-ray.y,ray.x);
+    side*=vec2(ScreenSize.y/ScreenSize.x,ScreenSize.x/ScreenSize.y);
+    float jitter=solHash(gl_FragCoord.xy)*.74+.13;
+    for(int i=0;i<32;i++){
+        float f=(float(i)+jitter)/32.;
+        vec2 st=uv+ray*f;
+        if(min(min(st.x,1.-st.x),min(st.y,1.-st.y))<0.)break;
+        float w=.82+.48*f;
+        float aperture=1.-textureLod(WeatherSampler,st,0.).a;
+        light+=w*aperture;
+        // A radial visibility difference isolates narrow openings. Alternate
+        // the two neighbours so broad ambient light stays out of the streak.
+        vec2 delta=side*((i%2==0?1.:-1.)*(1.-f)*(.086+.13*fract(float(i)*.314)));
+        vec2 off=clamp(st+delta,vec2(.001),vec2(.999));
+        wings+=w*(1.-textureLod(WeatherSampler,off,0.).a);
+        core+=aperture*smoothstep(.77,1.,f);
+        weight+=w;
+    }
+    float open=light/max(.001,weight);
+    float sliver=max(0.,open-wings/max(.001,weight));
+    streak=cone*(sliver*.82+open*(1.-open)*.40+core*.029*(1.-open))
+        *smoothstep(.0,.105,length(ray));
+    return mix(1.,open,cone);
+}
+// Sample the strongest nearby lights at a point in the mist.
+// Use a short falloff to keep the glow near each source.
+vec3 lampInAir(vec3 p){
+    vec3 local=p-vec3(0.,solMapSun.z-24.,0.);
+    ivec3 cell=ivec3(floor(local*.125));
+    if(any(lessThan(cell,ivec3(0)))||any(greaterThanEqual(cell,ivec3(10,7,10))))return vec3(0.);
+    int index=cell.y*100+cell.z*10+cell.x;
+    uint ids=solClusters[index/4][index%4];
+    vec3 light=vec3(0.);
+    for(int i=0;i<4;i++){
+        int id=int(ids&255u)-1;
+        if(id<0)break;
+        ids>>=8;
+        uint a=solLamps[id/2][(id%2)*2];
+        vec3 delta=vec3(a&255u,(a>>16u)&255u,(a>>8u)&255u)+.5-local;
+        float r2=dot(delta,delta);
+        if(r2>=25.)continue;
+        uint b=solLamps[id/2][(id%2)*2+1];
+        vec3 rgb=vec3((b>>16u)&255u,(b>>8u)&255u,b&255u)/255.;
+        light+=rgb*(float(a>>24u)/15.)*(1.-smoothstep(.0,25.,r2))/(1.+r2);
+    }
+    return min(light,vec3(1.7));
+}
+
+float cloudLight(vec3 world){
+    if(solVolume.y<.001 || solAir.z<.001)return 1.;
+    vec2 uv=(cloudPlane(world)-lightCenter())/cloudWidth;
+    float fade=(1.-smoothstep(.41,.499,max(abs(uv.x),abs(uv.y))))*smoothstep(.065,.24,abs(solSun.y));
+
+    if(fade<.001)return 1.;
+    vec3 tr=textureLod(CloudMapSampler,.5+uv,0.).rgb;
+    vec3 h=(vec3(world.y)-vec3(lowBase(),cloudBase(),iceBase()))/vec3(lowSpan(),cloudSpan(),iceSpan());
+    tr=mix(tr,vec3(1.),smoothstep(vec3(.02),vec3(.86),h));
+    return mix(1.,tr.r*tr.g*tr.b,fade);
+}
+// Trace just the cells crossed by the near part of the viewing ray.
+// Each mote stays inside its drifting cell. Rays terminate at scene depth,
+// so flecks never show through walls or follow the camera when it turns.
+float pollen(vec3 camera,vec3 anchor,vec3 ray,float path){
+    float intensity=solDay.z*solSun.z*solSun.z*smoothstep(.04,.44,solSun.y)
+        *smoothstep(.08,.50,solClimate.y)*smoothstep(.0,.30,solAir.x);
+    if(intensity<.001 || path<.66)return 0.;
+    const float size=1.36;
+    float t=solClock.x;
+    vec3 drift=vec3(.101,-.024,.039)*t+.12*sin(vec3(.39,.75,.53)*t);
+    vec3 origin=(anchor-drift)/size;
+    vec3 cell=floor(origin);
+    vec3 dir=mix(vec3(-1.),vec3(1.),step(vec3(0.),ray));
+    vec3 stride=size/max(abs(ray),vec3(.00001));
+    vec3 travel=(.5+dir*(cell+.5-origin))*stride;
+    float sum=0.;
+    float limit=min(path,8.7);
+    for(int i=0;i<14;i++){
+        vec3 h=fract(cell*vec3(.1031,.1030,.0973));
+        h+=dot(h,h.yzx+33.33);
+        vec3 seed=fract((h.xxy+h.yzz)*h.zyx);
+        vec3 delta=(cell-origin+.17+.66*seed)*size;
+        float along=dot(delta,ray);
+        vec3 separation=delta-along*ray;
+        if(along>.58 && along<limit+.14 && dot(separation,separation)<.032){
+            // Evaluate individual flutter only in the neighbourhood of
+            // this ray. Its offset is bounded by the cell's inset.
+            delta+=.063*sin(seed.zxy*16.+t*(.53+.52*seed.yzx));
+            along=dot(delta,ray);
+            vec3 off=delta-ray*along;
+            float radius=.005+.005*seed.y+.005*(1.-smoothstep(.8,2.2,along));
+            float r2=dot(off,off)/(radius*radius);
+            if(r2<10. && along<limit){
+                float exposure=lightSample(camera+delta)*cloudLight(anchor+delta);
+                float life=smoothstep(.71,1.98,along)*(1.-smoothstep(4.5,8.7,along));
+                life*=smoothstep(.0,.08,path-along)*(.31+.69*seed.x);
+                sum+=life*exposure*(exp(-r2*1.52)+.088*exp(-r2*.32));
+            }
+        }
+        float next=min(travel.x,min(travel.y,travel.z));
+        if(next>limit)break;
+        vec3 take=step(travel,vec3(next));
+        cell+=take*dir;
+        travel+=take*stride;
+    }
+    float forward=pow(sat(dot(ray,sunDir())),4.);
+    return intensity*sum*(.65+1.23*forward);
+}
+// Integral of a triangular vertical profile. Even a steep downward ray
+// crossing a whole fog layer in one step sees its correct optical depth.
+float fogPrimitive(float x){
+    float a=clamp(x+1.,0.,1.);
+    float b=clamp(1.-x,0.,1.);
+    return x<0.?.5*a*a:1.-.5*b*b;
+}
+float valleyProfile(float center,float halfSpan){
+    if(halfSpan<.01)return max(0.,1.-abs(center));
+    return (fogPrimitive(center+halfSpan)-fogPrimitive(center-halfSpan))/(2.*halfSpan);
+}
+// Emphasise differences in sunlight between nearby columns of air.
+// Use the same endpoint for both sides, including at the tree line.
+float brokenLight(float path,vec3 d,float facing){
+    if(solSkyLook.w<.001 || solSun.y<=.065 || path<12. || solAir.z<=.001 || solVolume.y<.001)return 0.;
+    vec4 extent=clamp((path-vec4(12.,55.,126.,220.))/vec4(43.,71.,94.,120.),0.,1.);
+    vec4 weight=extent*vec4(.155,.36,.33,.155);
+    vec4 center=textureLod(ShaftSampler,texCoord,0.);
+    vec4 key=solVP*vec4(sunDir(),0.);
+    vec2 diff=key.xy-(texCoord*2.-1.)*key.w;
+    vec2 side=normalize(vec2(-diff.y,diff.x)+1e-6)*vec2(.625,1.);
+    float spread=mix(.13,.027,smoothstep(.5,1.,facing));
+    vec4 around=vec4(0.);
+    for(int i=0;i<3;i++){
+        vec2 shift=side*spread*(.59+float(i)*.83);
+        around+=textureLod(ShaftSampler,clamp(texCoord+shift,.001,.999),0.);
+        around+=textureLod(ShaftSampler,clamp(texCoord-shift,.001,.999),0.);
+    }
+    float beamLight=dot(weight,center);
+    float diffLight=dot(weight,center-around/6.);
+    float balance=max(-.12,diffLight*1.68)+beamLight*.075;
+    return balance*solSkyLook.w*smoothstep(.065,.24,solSun.y)
+        *(.29+.94*facing*facing)*smoothstep(-.40,-.03,d.y);
+}
+// Follow one continuous ray through ground mist, airborne aerosols
+// and the upper sky. Only the endpoint depends on what the ray hits.
+vec3 airVolume(vec3 base,vec3 d,float path,float opening,float streak){
+    if(solAir.x<=.001 || path<=.001)return base;
+    vec3 camera=mapPosition(vec3(0.));
+    float exposure=mix(.13,1.,smoothstep(.05,.81,solClimate.y));
+    float moisture=dampAir();
+    float scale=airScale();
+    vec3 sigma=airExtinction();
+    vec3 ambient=skyLightInAir(d);
+    vec3 solar=directInAir(d);
+    vec3 anchor=camera+vec3(solOrigin.x,0.,solOrigin.y);
+    vec3 key=skyKey();
+    float alignKey=sat(dot(d,key));
+    float sunrise=smoothstep(-.16,.045,solSun.y)*(1.-smoothstep(.20,.72,solSun.y))*smoothstep(.0,.56,solSun.x);
+    float valleyPower=solCelestial.z*(.37+3.1*roseDusk()+8.9*sunrise+.50*moisture+.23*nightSky());
+    float mistLevel=solDay.y*(.46+.54*clearSunlight())*(1.-.37*moisture);
+    float poolLevel=60.+46.*solDiurnal.w;
+    float poolWidth=12.+4.*moisture+5.*sunrise;
+    float shaftPhase=.09+.95*pow(alignKey,3.)+.96*pow(alignKey,15.);
+    shaftPhase*=1.-.51*lowSun()*smoothstep(.82,.99,alignKey);
+    float rays=solAir.y*(1.-.66*roseDusk())*solSun.z*smoothstep(-.014,.14,solSun.y);
+    vec3 shafts=beam()*rays*shaftPhase;
+    shafts*=mix(vec3(1.),vec3(1.29,1.102,.841),clearSunlight()*solDay.x);
+    shafts+=vec3(.30,.345,.40)*solCelestial.y*nightSky()*solSun.z*shaftPhase;
+    shafts*=smoothstep(.0,.16,solVolume.x)*exposure;
+    float gaps=smoothstep(.02,.58,opening);
+    float quality=solVolume.x;
+    float localEnd=min(path,42.);
+    int localSteps=quality>.001?6+int(15.*quality):1;
+    int distantSteps=path>localEnd?3+int(5.*quality):0;
+    float jitter=(solHash(gl_FragCoord.xy+17.)-.5)*.24;
+    vec3 trans=vec3(1.),light=vec3(0.);
+    vec3 wind=vec3(.011,0.,.0045)*solClock.x;
+    float lampPower=solMist.w*solDetail.z*(1.-.68*daylight()*solSun.z);
+    float last=0.;
+    for(int i=0;i<29;i++){
+        if(i>=localSteps+distantSteps)break;
+        bool nearField=i<localSteps;
+        float f=float(i+1-localSteps)/float(max(1,distantSteps));
+        float endD=nearField?localEnd*float(i+1)/float(localSteps)
+                            :mix(localEnd,path,f*(.52+.48*f));
+        float stride=endD-last;
+        float t=last+stride*(.5+jitter*(nearField?1.:.41));
+        last=endD;
+        vec3 p=camera+d*t;
+        float height=max(0.,p.y-64.);
+        float layer=exp(-height/scale);
+        float ground=exp(-height/(14.+9.*moisture));
+        float above=mix(.12,1.,smoothstep(24.,62.,p.y));
+        float outside=mix(exposure,1.,smoothstep(8.,39.,t)*smoothstep(48.,70.,p.y));
+        float broad=0.,fine=0.;
+        if(quality>.001 && solVolume.z>.001 && layer>.012){
+            vec3 world=p+vec3(solOrigin.x,0.,solOrigin.y);
+            broad=noise3(world*vec3(.009,.025,.009)+wind*.42);
+            if(nearField)fine=noise3(world*vec3(.047,.105,.047)+wind);
+        }
+        float mist=solVolume.z*(.62+moisture*.62+lowSun()*.62);
+        float haze=layer*(.35+.66*solMist.z+mist*.38*smoothstep(.22,.75,broad));
+        haze+=ground*(.23+mist*(.56*broad+.68*fine));
+        // A patchy inversion layer catches low sunlight over valleys.
+        // Fixed world coordinates let this cross the distant terrain edge.
+        float bank=0.;
+        if(!nearField && quality>.001 && solVolume.z>.001){
+            float altitude=(p.y-84.-(broad-.5)*35.)/(16.+14.*moisture);
+            vec3 q=(anchor+d*t)*vec3(.017,.048,.017)+wind*.74;
+            bank=exp(-altitude*altitude)*smoothstep(.26,.76,.62*broad+.38*noise3(q));
+            bank*=solVolume.z*smoothstep(42.,116.,t)*(.46+.95*lowSun()+.8*moisture);
+            haze+=bank*1.45;
+        }
+        // Cold air pools just above the valley floor at dawn. The thin
+        // daytime remnant follows the same world heights as the morning layer.
+        float pool=0.;
+        if(valleyPower>.001 && abs(p.y-poolLevel)<poolWidth+12.+stride*.5){
+            vec2 valley=(anchor+d*t).xz*.021+wind.xz*.19;
+            float drift=noise2(valley);
+            float level=poolLevel+(drift-.5)*12.+(noise2(valley*3.1)-.5)*4.;
+            float center=(camera.y+d.y*(endD-.5*stride)-level)/poolWidth;
+            pool=valleyPower*valleyProfile(center,.5*abs(d.y)*stride/poolWidth);
+            pool*=(.55+.87*drift)*smoothstep(3.,21.,t);
+            haze+=pool;
+        }
+        // A deeper layer of suspended air sits behind the foreground.
+        // Its height profile follows the terrain fog out into the sky,
+        // keeping distant slopes, open gaps and reflected air consistent.
+        float distanceMist=mistLevel*smoothstep(9.,68.,t);
+        float rolling=smoothstep(.24,.78,broad)*solVolume.z;
+        haze+=distanceMist*(layer*(.62+.54*rolling)+ground*.46+1.23*bank+.55*pool);
+        float column=stride*haze*above*outside;
+        float visibility=1.;
+        if(nearField && quality>.001){
+            visibility=mix(1.,lightSample(p),1.-smoothstep(29.,42.,t));
+        }
+        float cloud=cloudLight(anchor+d*t);
+        float scatter=mix(1.,.88+.20*broad,moisture*.65*solVolume.z);
+        vec3 source=ambient*(.69+.31*visibility)*mix(1.,cloud,.28+.28*rainfall())*scatter
+                    +solar*visibility*cloud*(.69+.31*opening);
+        // The local atlas resolves foliage. Outside it the cloud shadow
+        // map continues the beams through the air up to the cloud base.
+        float shaftVis=visibility*visibility*cloud*(.08+.92*gaps);
+        float nearAir=1.-smoothstep(24.,62.,t);
+        float below=1.-smoothstep(cloudBase()-16.,cloudBase()+9.,p.y);
+        float rayWeight=(1.68*nearAir+.42*below)*(.46+.54*opening);
+        // Keep narrow shafts through small gaps even when the canopy
+        // blocks most of the sky at the eye.
+        float nearby=1.-smoothstep(4.,24.,t);
+        rayWeight+=nearby*2.8*(1.-opening);
+        source+=shafts*shaftVis*rayWeight/(1.+.54*pool);
+        if(nearField && quality>.001){
+            if(lampPower>.001 && t<31.)
+                source+=lampInAir(p)*lampPower*4.8;
+        }
+        // Warm light catches moving mist banks. A patch in shade
+        // receives the diffuse part only, preserving depth between banks.
+        source+=distanceMist*rolling*(solar*.30+ambient*.086)*visibility*cloud;
+        float bankLight=bank/(.05+haze);
+        source+=bankLight*(ambient*.19+solar*.28);
+        source+=pool/(.05+haze)*(ambient*.22+solar*.36*cloud);
+        vec3 segment=exp(-sigma*column);
+        light+=trans*(1.-segment)*source;
+        trans*=segment;
+        if(max(trans.r,max(trans.g,trans.b))<.003)break;
+    }
+    // Sub-block leaf gaps are finer than the voxel atlas. Use their
+    // resolved silhouettes to add the forward-scattered part of the beam.
+    float closeFade=smoothstep(.45,4.5,path);
+    float angular=streak*(.64+.88*pow(alignKey,5.));
+    float reach=mix(.88,1.43,1.-smoothstep(6.,34.,path));
+    vec3 shaftTint=beam()*rays+vec3(.13,.15,.18)*nightSky()*solCelestial.y*solSun.z;
+    light+=shaftTint*angular*reach*closeFade*smoothstep(.0,.57,solAir.x)
+        *(.42+.58*exposure)*smoothstep(.0,.14,solVolume.x);
+    float sunlight=rays*exposure*smoothstep(0.,.50,solAir.x)*smoothstep(.0,.18,quality);
+    float columnLight=sunlight*brokenLight(path,d,alignKey);
+    vec3 scene=light+trans*base;
+    vec3 sunColor=mix(beam(),vec3(1.,.9,.75),.36);
+    scene*=1.+min(0.,columnLight)*.93;
+    if(solDay.z>.001)scene+=vec3(1.,.844,.535)*pollen(camera,anchor,d,path);
+    return scene+sunColor*max(0.,columnLight)*(.98-.55*smoothstep(.62,1.30,max(scene.r,scene.g)));
+}
+vec3 waterVolume(vec3 raw,vec3 d,float distanceToScene){
+    float dist=min(65.,distanceToScene), clarity=solLiquid.z;
+    vec3 camera=mapPosition(vec3(0.));
+    float daylightAtWater=.14+.86*daylight();
+    float blue=max(0.,raw.b-max(raw.r,raw.g));
+    vec3 scene=vec3(raw.r*.93,raw.g+blue*.40,raw.b-blue*.38);
+    vec3 extinction=mix(vec3(.29,.103,.095),vec3(.109,.033,.026),clarity)*solOcean.y*1.52;
+    vec3 transmission=exp(-dist*extinction);
+    float shaft=0.;
+    float forward=pow(sat(dot(d,normalize(vec3(-refractedSun().x,1.,0.)))),4.);
+    float sun=smoothstep(.015,.23,solSun.y)*solSun.z;
+    if(solOcean.z>.001 && sun>.001){
+        int steps=10+int(20.*solVolume.x);
+        float stride=min(dist,22.)/float(steps);
+        float jitter=.418+.164*solHash(gl_FragCoord.xy);
+        vec2 shift=refractedSun();
+        for(int i=0;i<30;i++){
+            if(i>=steps)break;
+            float t=(float(i)+jitter)*stride;
+            vec3 p=camera+d*t;
+            uint surface=solCell(p.xz);
+            float depth=heightOf(surface)-.12-p.y;
+            if((waterBlocks(surface))==0u || depth<0.)continue;
+            vec2 entry=p.xz-shift*depth;
+            float vis=lightSample(vec3(entry.x,p.y+depth+.17,entry.y));
+            if((waterBlocks(solCell(entry)))==0u)continue;
+            vec2 x=entry+solOrigin.xy;
+            float ripple=noise2(x*1.32+solClock.x*.3+sin(x.yx*2.15+solClock.x)*.39);
+            float lens=.025+pow(sat(ripple+.095),7.)*4.4;
+            shaft+=vis*stride*lens*exp(-.10*t-.20*depth);
+        }
+    }
+    vec3 ocean=vec3(.020,.268,.392)*daylightAtWater*mix(.52,1.28,smoothstep(-.4,.48,d.y));
+    return mix(ocean,scene,transmission)+vec3(.38,.81,.94)*shaft*(.032+.092*forward)*sun*solOcean.z;
+}

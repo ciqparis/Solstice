@@ -1,0 +1,61 @@
+// Shared by the world composite, the reflective ground film and water.
+// Distances are in blocks. The last part of the atmosphere extends beyond
+// loaded chunks so visibility doesn't jump when render distance changes.
+float airLimit(){
+    return clamp(max(380.,solClock.w*1.12),380.,760.);
+}
+float dampAir(){
+    return solMist.y*(rainfall()+.44*storm()+.28*max(0.,solClock.y-rainfall()));
+}
+float airScale(){
+    float twilight=lowSun()*solSun.z;
+    return (17.+69.*solMist.x)*(1.-.26*twilight)+10.*dampAir();
+}
+float extinctionRate(){
+    float twilight=lowSun()*(.56+.44*solSun.z);
+    return solAir.x*(.00305+.0033*twilight+.0081*dampAir()+.00065*nightSky());
+}
+// Spectral extinction combines the old land-scatter control with haze.
+// Both act on air in front of geometry and on air behind the silhouette.
+vec3 airExtinction(){
+    float rayleigh=solDetail.y*(.24+.76*daylight())*solSun.z;
+    return extinctionRate()*(1.+rayleigh*vec3(.31,.56,.87));
+}
+vec3 skyLightInAir(vec3 d){
+    float facing=sat(dot(d,sunDir()));
+    float day=daylight();
+    float moon=pow(sat(dot(-sunDir(),d)),9.)*nightSky()*solSun.z;
+    vec3 fill=horizon(d)*(.71+.17*day+.064*facing);
+    fill=mix(fill,vec3(.335,.414,.525)*(.15+.85*day),rainfall()*.57);
+    // Look through progressively less warm dust on upward paths.
+    // The same angular transition applies to slopes, clouds and water.
+    float upper=smoothstep(.10,.60,d.y);
+    vec3 high=zenithColor(day,dusk(),solSun.z);
+    fill=mix(fill,high,upper*(.25+.46*lowSun()*solSun.z));
+    vec3 duskAir=mix(vec3(.339,.285,.412),vec3(.394,.352,.426),smoothstep(.01,.24,d.y));
+    fill=mix(fill,duskAir+vec3(.055,.024,.016)*facing,roseDusk());
+    float golden=solDay.x*clearSunlight();
+    vec3 ochre=mix(vec3(.673,.685,.704),vec3(.917,.822,.710),facing*facing);
+    fill=mix(fill,ochre,.39*golden*(1.-.74*upper));
+    fill+=vec3(.036,.039,.043)*moon;
+    return fill*(1.-.24*storm())*solRain.z;
+}
+vec3 directInAir(vec3 d){
+    float facing=sat(dot(d,sunDir()));
+    float forward=.25*pow(facing,4.)+.39*pow(facing,15.)+.27*pow(facing,65.);
+    float sun=smoothstep(-.125,.095,solSun.y)*solSun.z;
+    vec3 sunlight=beam()*mix(vec3(1.),vec3(1.22,1.045,.834),solDay.x*clearSunlight());
+    return sunlight*sun*(1.-.78*roseDusk())*solVolume.w*(.076+forward*(.34+.48*lowSun()))
+        *(1.-.49*smoothstep(.13,.5,d.y));
+}
+// Cheap single-column approximation for the reflected ray only. The
+// camera-to-surface path still gets the full integration in world.fsh.
+vec3 reflectedAir(vec3 base,vec3 d,float height,float path){
+    float h=max(0.,height-64.)/airScale();
+    float rise=max(0.,d.y)*path/airScale();
+    float column=path*exp(-h)*(rise<.001?1.:(1.-exp(-rise))/rise);
+    column*=1.+solDay.y*.49*smoothstep(12.,102.,path)*(.5+.5*clearSunlight());
+    vec3 pass=exp(-airExtinction()*column*(.41+.75*solMist.z));
+    vec3 scatter=skyLightInAir(d)+directInAir(d);
+    return mix(scatter,base,pass);
+}
